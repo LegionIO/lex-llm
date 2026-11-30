@@ -9,6 +9,7 @@ require 'faraday/multipart'
 require 'faraday/retry'
 require 'legion/json'
 require 'legion/logging'
+require 'legion/settings/helper'
 # legion/cache writes DEBUG lines to $stdout on first load; suppress them here
 # so callers that capture our stdout (e.g. Open3-based integration tests) are unaffected.
 begin
@@ -29,6 +30,8 @@ module Legion
   module Extensions
     # Legion-native namespace for the shared LLM provider framework.
     module Llm
+      extend Legion::Settings::Helper
+
       # ------------------------------------------------------------------ #
       #  Explicit requires (replaces Zeitwerk autoloading).                 #
       #  Load order: base classes & canonical types first, then anything    #

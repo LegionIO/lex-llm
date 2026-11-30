@@ -4,6 +4,10 @@ source 'https://rubygems.org'
 
 gemspec
 
+group :test do
+  gem 'legionio', '>= 1.9.52', require: false
+end
+
 group :development do
   gem 'appraisal'
   gem 'async', platform: :mri

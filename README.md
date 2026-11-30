@@ -531,8 +531,10 @@ Key settings paths:
 
 ### TLS verification and custom certificate authorities
 
-Shared provider connections read `extensions.llm.ssl.verify` from `Legion::Settings`
-when constructed. The default is `false` for both Typhoeus and Net::HTTP.
+Shared provider inference, catalog discovery, and readiness connections read
+`extensions.llm.ssl.verify` when constructed. Discovery reads the shared LLM
+settings namespace, rather than the including provider runner's settings.
+The default is `false` for both Typhoeus and Net::HTTP.
 With verification disabled, untrusted and wrong-host certificates are accepted,
 so credentials can be sent to an unauthenticated peer.
 

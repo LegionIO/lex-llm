@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.12 - 2026-11-23
+
+### Fixed
+- Apply the shared `extensions.llm.ssl.verify` policy to provider catalog discovery and readiness connections. Use the native settings helper at the shared LLM namespace so provider-scoped runner settings cannot select a different policy. Keep the existing verification default and inference behavior unchanged.
+- Cover real HTTPS discovery and readiness with Net::HTTP and Typhoeus, including disabled verification, rejected untrusted certificates, explicitly trusted certificate authorities, and hostname rejection before credentials are sent.
+- Reject non-collection tool controls through the canonical input validator before testing collection contents. Fleet chat, streaming-chat and token-count requests now report these malformed controls as non-retryable contract errors before provider execution, releasing the callable lease. Nil, empty hashes and empty arrays retain their empty-tool semantics.
+
 ## 0.8.11 - 2026-11-20
 
 ### Fixed

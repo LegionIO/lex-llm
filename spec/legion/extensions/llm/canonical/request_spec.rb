@@ -64,6 +64,22 @@ RSpec.describe Legion::Extensions::Llm::Canonical::Request do
   end
 
   describe 'L2 — tools/params/thinking normalizers shared by both factories' do
+    [nil, {}, []].each do |tools|
+      it "preserves empty tools #{tools.inspect} through every constructor" do
+        expect(described_class.build(tools: tools).tools).to eq({})
+        expect(described_class.new(tools: tools).tools).to eq({})
+        expect(described_class.from_hash(tools: tools).tools).to eq({})
+      end
+    end
+
+    [5, 1.5, false, true, ''].each do |tools|
+      it "rejects non-collection tools #{tools.inspect} with the canonical input error" do
+        expect { described_class.build(tools: tools) }.to raise_error(ArgumentError, /tools expected/)
+        expect { described_class.new(tools: tools) }.to raise_error(ArgumentError, /tools expected/)
+        expect { described_class.from_hash(tools: tools) }.to raise_error(ArgumentError, /tools expected/)
+      end
+    end
+
     it 'normalizes tools to Hash<name, ToolDefinition> (T7)' do
       via_build = described_class.build(tools: [{ name: 'get_weather', parameters: {} }])
       via_hash = described_class.from_hash(tools: [{ name: 'get_weather', parameters: {} }])
