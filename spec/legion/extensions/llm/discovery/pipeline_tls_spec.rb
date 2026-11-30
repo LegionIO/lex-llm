@@ -3,12 +3,19 @@
 require 'spec_helper'
 require 'faraday/net_http'
 require 'faraday/typhoeus'
+require 'legion/settings'
 require 'legion/transport'
-require 'legion/extensions/helpers/lex'
-require 'legion/extensions/llm/discovery/pipeline'
 require_relative '../../../../support/tls_endpoint'
 
-RSpec.describe Legion::Extensions::Llm::Discovery::Pipeline do
+# Load the production module per example to isolate the helper stub.
+RSpec.describe 'Legion::Extensions::Llm::Discovery::Pipeline TLS' do # rubocop:disable RSpec/DescribeClass
+  before do
+    # TODO: Remove this spec-local helper stub when extension helpers are available without legionio.
+    stub_const('Legion::Extensions::Helpers::Lex', Module.new { include Legion::Logging::Helper })
+    stub_const('Legion::Extensions::Llm::Discovery::Pipeline', Module.new)
+    load File.join(Gem.loaded_specs.fetch('lex-llm').full_gem_path, 'lib/legion/extensions/llm/discovery/pipeline.rb')
+  end
+
   around do |example|
     saved = Legion::Settings.loader.settings[:extensions]
     Legion::Settings.loader.settings[:extensions] = { llm: Legion::Extensions::Llm.default_settings }
