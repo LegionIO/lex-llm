@@ -8,9 +8,12 @@ require 'timeout'
 module SpecSupport
   # One real HTTPS exchange, using a fresh private CA rather than external trust.
   class TlsEndpoint
+    include Legion::Logging::Helper
+
     attr_reader :url, :ca_file, :requests
 
-    def initialize(subject_alt_name: 'IP:127.0.0.1')
+    def initialize(subject_alt_name: 'IP:127.0.0.1', body: { status: 'ok' })
+      @body = Legion::JSON.dump(body)
       ca_key = OpenSSL::PKey::EC.generate('prime256v1')
       ca = certificate(key: ca_key, name: 'lex-llm test CA')
       ca_extensions = OpenSSL::X509::ExtensionFactory.new
@@ -81,10 +84,9 @@ module SpecSupport
       return if request.empty?
 
       @requests << request
-      body = '{"status":"ok"}'
-      socket.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+      socket.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{@body.bytesize}\r\nConnection: close\r\n\r\n#{@body}")
     rescue OpenSSL::SSL::SSLError, Errno::ECONNRESET => e
-      Legion::Logging.debug("TLS fixture peer rejected the connection: #{e.class}")
+      handle_exception(e, level: :warn, operation: :tls_fixture_peer_rejection)
     ensure
       socket&.close
     end

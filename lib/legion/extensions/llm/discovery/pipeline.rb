@@ -577,6 +577,7 @@ module Legion
 
           def build_connection(base_url:, instance_cfg:, timeout:, open_timeout:)
             Faraday.new(url: base_url) do |f|
+              f.ssl.verify = Legion::Extensions::Llm.settings[:ssl][:verify] == true
               f.options.timeout = timeout
               f.options.open_timeout = open_timeout
               f.headers['Accept'] = 'application/json'

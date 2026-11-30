@@ -57,7 +57,7 @@ module Legion
           # L2: the single tools normalizer, shared by build and from_hash.
           # Hash<name, ToolDefinition> or Array<ToolDefinition|Hash>; anything else raises.
           def self.normalize_tools(tools, site)
-            return {} if tools.nil? || tools.empty?
+            return {} if tools.nil?
 
             case tools
             when Hash
