@@ -18,10 +18,3 @@ Gemfile.lock
 AGENTS.md
 CLAUDE.md
 lib/lex_llm/models.failed.json
-
-# Publish this design without exposing other locally ignored documentation.
-!docs/
-docs/*
-!docs/plans/
-docs/plans/*
-!docs/plans/2026-12-13-fleet-payload-budget.md
