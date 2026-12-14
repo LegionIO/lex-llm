@@ -1,10 +1,46 @@
 # frozen_string_literal: true
 
+require_relative 'errors/unsupported_execution_feature'
 module Legion
   module Extensions
     module Llm
       # Documents the canonical public provider method signatures shared by provider gems.
       module ProviderContract
+        extend Legion::Logging::Helper
+
+        RESPONSE_FORMAT_FEATURE = 'canonical_response_format.v1'
+        EXECUTION_FEATURES = [RESPONSE_FORMAT_FEATURE].freeze
+
+        # A concrete implementation must opt in itself. Inherited support and
+        # operator capability overrides cannot make an old renderer compatible.
+        def self.execution_features(callable:, **)
+          target = callable.is_a?(::Method) ? callable.receiver : callable
+          owner = target.is_a?(::Module) ? target : target.class
+          features = if owner.const_defined?(:EXECUTION_FEATURES, false)
+                       owner.const_get(:EXECUTION_FEATURES, false)
+                     elsif owner.respond_to?(:execution_features) && owner.method(:execution_features).owner == owner.singleton_class
+                       owner.execution_features
+                     elsif target.respond_to?(:execution_features) &&
+                           [target.singleton_class, owner].include?(target.method(:execution_features).owner)
+                       target.execution_features
+                     else
+                       []
+                     end
+          raise Legion::Extensions::Llm::Errors::UnsupportedExecutionFeature unless features.is_a?(::Array) && features.all?(::String)
+
+          features.map { |feature| feature.dup.freeze }.uniq.freeze
+        end
+
+        def self.require_features!(callable:, required_features:, **) # rubocop:disable Naming/PredicateMethod -- raises on unsupported features
+          unless required_features.is_a?(::Array) && required_features.all? { |feature| EXECUTION_FEATURES.include?(feature) }
+            raise Legion::Extensions::Llm::Errors::UnsupportedExecutionFeature
+          end
+
+          missing = required_features - execution_features(callable:)
+          raise Legion::Extensions::Llm::Errors::UnsupportedExecutionFeature unless missing.empty?
+
+          true
+        end
         REQUIRED_SIGNATURES = {
           chat: [%i[req messages], %i[keyreq model]],
           stream_chat: [%i[req messages], %i[keyreq model]],

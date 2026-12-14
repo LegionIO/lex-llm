@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 - Unreleased
+
+### Added
+- Add immutable canonical response-format controls and optional refusal/execution identity fields while preserving existing constructors, Params carriers, and baseline renderer signatures.
+- Add explicit legacy-input/result profiles, concrete implementation feature declarations, and opt-in OpenAI-compatible typed formatting.
+- Preserve fleet v3 defaults and add authenticated v4 projection, typed rehydration, feature admission, and version-specific results. Remote endpoint negotiation remains a separate prerequisite.
+- Add released-consumer and rollback compatibility fixtures. Release remains blocked by the unavailable required OpenAI 0.6.7 artifact; the matrix does not substitute another version.
+
 ## 0.8.13 - 2026-12-13
 
 ### Fixed

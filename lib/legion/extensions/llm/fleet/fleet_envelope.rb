@@ -58,6 +58,9 @@ module Legion
           def trace_context = self[:trace_context] || {}
           def execution_contract = self[:execution_contract]
           def offering_id = self[:offering_id]
+          def invocation_params = params
+          def response_format = params[:response_format] || params['response_format']
+          def required_features = params[:required_features] || params['required_features']
           def signed_token = self[:signed_token]
         end
       end

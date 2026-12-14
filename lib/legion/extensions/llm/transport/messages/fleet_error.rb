@@ -40,7 +40,7 @@ module Legion
 
             def message
               super.merge(
-                protocol_version: @options[:protocol_version] || Fleet::Protocol::VERSION,
+                protocol_version: @options[:protocol_version],
                 request_id: @options[:request_id],
                 correlation_id: correlation_id,
                 idempotency_key: @options[:idempotency_key],

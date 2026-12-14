@@ -33,6 +33,7 @@ module Legion
             'stop_sequence' => :stop_sequence,
             'stop_sequences' => :stop_sequence,
             'content_filter' => :content_filter,
+            'refusal' => :refusal,
             'error' => :error
           }
         end

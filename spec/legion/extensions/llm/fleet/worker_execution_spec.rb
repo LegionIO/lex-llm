@@ -69,6 +69,21 @@ RSpec.describe Legion::Extensions::Llm::Fleet::WorkerExecution do
     expect(callable.dispatched.first[:first]).to be_a(Legion::Extensions::Llm::Canonical::Message)
   end
 
+  it 'authenticates before rejecting malformed v4 executable controls' do
+    allow(Legion::Extensions::Llm::Fleet::Settings).to receive(:value)
+      .with(:fleet, :auth, :require_signed_token, default: true).and_return(true)
+    allow(Legion::Extensions::Llm::Fleet::TokenValidator).to receive(:validate!)
+      .and_raise(Legion::Extensions::Llm::Fleet::TokenError, 'bad signature')
+
+    malformed = envelope.merge(protocol_version: 4, params: { unknown_control: true })
+
+    expect do
+      described_class.call(envelope: malformed, registry: registry)
+    end.to raise_error(described_class::PolicyError, /bad signature/)
+    expect(Legion::Extensions::Llm::Fleet::TokenValidator).to have_received(:validate!)
+    expect(callable.dispatched).to be_empty
+  end
+
   it 'requires registry — the provider-object topology is deleted (W1)' do
     expect { described_class.call(envelope: envelope, registry: nil) }
       .to raise_error(described_class::PolicyError, /requires registry/)
