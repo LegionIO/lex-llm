@@ -14,8 +14,8 @@ module Legion
           :requested_embedding_dimensions, :modality, :provider_pin, :instance_pin, :model_pin, :tier_pin,
           :body_model_hint_decision, :routing_seed, :maximum_attempts
         ) do
-          # rubocop:disable Metrics/ParameterLists -- every immutable contract field is required
-          def initialize(operation:, required_capabilities:, input_bound:, required_output_tokens:, context_budget:,
+          # Every immutable contract field is required.
+          def initialize(operation:, required_capabilities:, input_bound:, required_output_tokens:, context_budget:, # rubocop:disable Metrics/ParameterLists
                          requested_embedding_dimensions:, modality:, provider_pin:, instance_pin:, model_pin:, tier_pin:,
                          body_model_hint_decision:, routing_seed:, maximum_attempts:)
             support = Legion::Extensions::Llm::Inventory::RecordSupport
@@ -47,7 +47,6 @@ module Legion
               maximum_attempts: positive_integer(value: maximum_attempts, field: :maximum_attempts)
             )
           end
-          # rubocop:enable Metrics/ParameterLists
 
           private
 
