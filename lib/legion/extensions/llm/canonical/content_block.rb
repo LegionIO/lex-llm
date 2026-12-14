@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-# rubocop:disable-next Metrics/ParameterLists -- factory methods have many params
 module Legion
   module Extensions
     module Llm
@@ -15,7 +14,7 @@ module Legion
           :code, :message, :cache_control, :metadata
         ) do
           # Build from keyword args (primary constructor).
-          def self.build(
+          def self.build( # rubocop:disable Metrics/ParameterLists
             type: nil, text: nil, data: nil, source_type: nil, media_type: nil,
             detail: nil, name: nil, file_id: nil,
             id: nil, input: nil, tool_use_id: nil, is_error: nil,

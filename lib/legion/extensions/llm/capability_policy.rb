@@ -7,7 +7,7 @@ module Legion
       # Returns both a flat capability list and per-capability source metadata.
       module CapabilityPolicy
         OPTIONAL_CAPABILITIES = %i[
-          completion embedding streaming tools vision thinking structured_output
+          completion embedding streaming tools vision thinking structured_output json_mode
           moderation image audio_transcription audio_speech
         ].freeze
 

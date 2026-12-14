@@ -23,11 +23,13 @@ module Legion
 
         attr_reader :model_id, :stop_reason
 
-        def initialize(request_id: nil, conversation_id: nil, exchange_id: nil)
+        def initialize(request_id: nil, conversation_id: nil, exchange_id: nil, response_format: nil)
           @request_id = request_id
           @conversation_id = conversation_id
           @exchange_id = exchange_id
           @content = +''
+          @refusal = nil
+          @response_format = response_format
           @thinking_text = +''
           @thinking_signature = nil
           @tool_calls = {}
@@ -47,12 +49,13 @@ module Legion
         def add(chunk)
           log.debug { chunk.inspect } if Legion::Extensions::Llm.config.log_stream_debug
           @model_id ||= chunk.metadata[:model] if chunk.metadata.is_a?(::Hash)
-          @stop_reason = chunk.stop_reason if chunk.stop_reason
+          @stop_reason = chunk.stop_reason if chunk.stop_reason && !%i[max_tokens content_filter error].include?(@stop_reason)
           track_usage(chunk.usage) if chunk.usage
 
           case chunk.type
           when :text_delta then add_text_delta(chunk)
           when :thinking_delta then add_thinking_delta(chunk)
+          when :refusal_delta then add_refusal_delta(chunk)
           when :tool_call_delta then add_tool_call_delta(chunk)
           when :usage then [chunk]
           else []
@@ -90,13 +93,18 @@ module Legion
             tool_calls: accumulated_tool_calls,
             usage: accumulated_usage,
             stop_reason: @stop_reason,
-            model: @model_id || model
+            model: @model_id || model, refusal: @refusal
           )
         end
 
         private
 
         def add_text_delta(chunk)
+          if @response_format && @response_format.type != :text
+            @content << chunk.delta.to_s
+            return [chunk]
+          end
+
           emitted = []
           content_chunk, thinking_chunk = extract_think_tags(chunk.delta.to_s)
           content_chunk, untagged_thinking = extract_untagged_preamble(content_chunk)
@@ -116,6 +124,20 @@ module Legion
           emitted
         end
 
+        def add_refusal_delta(chunk)
+          if chunk.metadata[:snapshot] == true
+            previous = @refusal || @content
+            @refusal = chunk.delta.dup
+            delta = chunk.delta.start_with?(previous) ? chunk.delta[previous.length..] : ''
+            return [] if delta.empty?
+
+            return [Canonical::Chunk.new(**chunk.to_h, delta:)]
+          end
+          @refusal ||= +''
+          @refusal << chunk.delta
+          [chunk]
+        end
+
         def add_thinking_delta(chunk)
           thinking_text = chunk.delta.to_s
           @thinking_text << thinking_text
@@ -124,7 +146,11 @@ module Legion
         end
 
         def add_tool_call_delta(chunk)
-          accumulate_tool_call_fragment(chunk.tool_call) if chunk.tool_call
+          if chunk.tool_call.is_a?(Canonical::ToolCall)
+            @tool_calls[chunk.tool_call.id] = chunk.tool_call
+          elsif chunk.tool_call
+            accumulate_tool_call_fragment(chunk.tool_call)
+          end
           [chunk]
         end
 
@@ -147,13 +173,16 @@ module Legion
 
         def accumulated_tool_calls
           @tool_calls.values.map do |fragment|
+            next fragment if fragment.is_a?(Canonical::ToolCall)
+
             # The thought signature (provider dialect, e.g. Gemini) has no
             # canonical ToolCall member — it travels in metadata, never dropped.
             Canonical::ToolCall.build(
               name: fragment[:name].to_s,
               id: fragment[:id],
               arguments: Responses::ToolArguments.parse!(fragment[:arguments]),
-              metadata: fragment[:signature] ? { signature: fragment[:signature] } : {}
+              metadata: fragment[:signature] ? { signature: fragment[:signature] } : {},
+              execution_id: fragment[:execution_id]
             )
           end
         end
@@ -186,6 +215,7 @@ module Legion
         #     the client sees an id the provider never issued, so downstream
         #     correlation must not assume provider-issued ids.
         def accumulate_tool_call_fragment(fragment)
+          fragment = fragment.transform_keys { |key| key.respond_to?(:to_sym) ? key.to_sym : key } if fragment.is_a?(::Hash)
           if fragment[:id]
             start_tool_call(fragment)
           elsif fragment[:name] && @latest_tool_call_id.nil?
@@ -202,7 +232,7 @@ module Legion
             id: resolved_id,
             name: fragment[:name],
             arguments: +fragment[:arguments].to_s,
-            signature: fragment[:signature]
+            signature: fragment[:signature], execution_id: fragment[:execution_id]
           }
           @latest_tool_call_id = resolved_id
           @index_to_id[fragment[:index]] = resolved_id if fragment[:index]
@@ -214,7 +244,7 @@ module Legion
             id: generated_id,
             name: fragment[:name],
             arguments: +fragment[:arguments].to_s,
-            signature: fragment[:signature]
+            signature: fragment[:signature], execution_id: fragment[:execution_id]
           }
           @latest_tool_call_id = generated_id
           @index_to_id[fragment[:index]] = generated_id if fragment[:index]
@@ -228,6 +258,7 @@ module Legion
 
           existing[:arguments] << fragment[:arguments].to_s
           existing[:signature] ||= fragment[:signature]
+          existing[:execution_id] ||= fragment[:execution_id]
         end
 
         def extract_untagged_preamble(content_chunk)

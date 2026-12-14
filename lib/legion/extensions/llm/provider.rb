@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative 'compatibility/completion'
 module Legion
   module Extensions
     module Llm
@@ -49,6 +50,7 @@ module Legion
           enable_reasoning
           enable_vision
           enable_structured_output
+          enable_json_mode
           enable_moderation
           enable_image
           enable_images
@@ -68,6 +70,7 @@ module Legion
           reasoning_flag
           vision_flag
           structured_output_flag
+          json_mode_flag
           moderation_flag
           image_flag
           images_flag
@@ -181,20 +184,37 @@ module Legion
         # delegates. Central enforcement — canonical input is checked HERE, once,
         # before any rendering; providers never re-implement the check (08 F2).
         # temperature lives only in Canonical::Params (05 O4).
-        def chat(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil, tool_prefs: nil)
-          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:)
+        def chat(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil, tool_prefs: nil, response_format: nil)
+          controls = response_format.nil? ? {} : { response_format: }
+          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:, **controls)
         end
 
         def stream_chat(messages, model:, tools: [], params: nil, headers: {}, schema: nil,
-                        thinking: nil, tool_prefs: nil, &)
-          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:, &)
+                        thinking: nil, tool_prefs: nil, response_format: nil, &)
+          controls = response_format.nil? ? {} : { response_format: }
+          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:, **controls, &)
         end
 
         def complete(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil,
-                     tool_prefs: nil, &)
+                     tool_prefs: nil, response_format: nil, &)
           enforce_model_allowed!(model)
           enforce_canonical_messages!(messages)
           enforce_canonical_tools!(tools)
+          features = ProviderContract.execution_features(callable: self)
+          modern = features.include?(ProviderContract::RESPONSE_FORMAT_FEATURE)
+          raise Errors::UnsupportedExecutionFeature if !response_format.nil? && !modern
+
+          profile = :baseline
+          if modern
+            context = Compatibility::Completion.normalize(
+              request: Canonical::Request.build(messages:, tools:, params:, thinking:),
+              response_format:, schema:, legacy_policy: legacy_response_format_policy
+            )
+            response_format = context.request.response_format
+            params = context.request.params
+            profile = context.profile
+            validate_response_format!(model:, response_format:) unless response_format.nil?
+          end
           log_provider_request(
             messages: messages,
             tools: tools,
@@ -207,24 +227,46 @@ module Legion
             streaming: block_given?
           )
 
-          payload = render_payload(
-            messages,
-            tools: tools,
-            tool_prefs: tool_prefs,
-            model: model,
-            stream: block_given?,
-            schema: schema,
-            thinking: thinking,
-            params: params
-          )
+          arguments = { tools:, tool_prefs:, model:, stream: block_given?, thinking:, params: }
+          arguments.merge!(modern ? { response_format: } : { schema: })
+          payload = render_payload(messages, **arguments)
 
           if block_given?
-            stream_response @connection, payload, headers, model: model, &
+            if modern
+              stream_response(@connection, payload, headers, model:, response_profile: profile, response_format:, &)
+            else
+              stream_response(@connection, payload, headers, model:, &)
+            end
           else
-            sync_response @connection, payload, headers
+            result = if modern
+                       sync_response(@connection, payload, headers, response_format:)
+                     else
+                       sync_response(@connection, payload, headers)
+                     end
+            Compatibility::Completion.project_response(response: result, profile:)
           end
         end
         # rubocop:enable Metrics/ParameterLists
+
+        # Concrete adapters supply their historical precedence and exact-model
+        # native mode evidence. Serializer availability alone is not evidence.
+        def legacy_response_format_policy
+          raise Errors::UnsupportedExecutionFeature
+        end
+
+        def response_format_capabilities(model:, **) # rubocop:disable Lint/UnusedMethodArgument -- concrete adapters own model-specific evidence
+          raise Errors::UnsupportedExecutionFeature
+        end
+
+        def validate_response_format!(model:, response_format:, **) # rubocop:disable Naming/PredicateMethod -- raises on invalid controls
+          ProviderContract.require_features!(callable: self, required_features: [ProviderContract::RESPONSE_FORMAT_FEATURE])
+          raise Errors::InvalidResponseFormat.new(constraint: :typed_value) unless response_format.is_a?(Canonical::ResponseFormat)
+
+          required = { text: nil, json_object: :json_mode, json_schema: :structured_output }.fetch(response_format.type)
+          raise Errors::UnsupportedExecutionFeature if required && !Capabilities.normalize(response_format_capabilities(model:)).include?(required)
+
+          true
+        end
 
         # Read path (07 C5): serves the activated inventory LANES for this
         # provider instance from the SSOT registry snapshot — one LaneRecord
@@ -383,6 +425,8 @@ module Legion
         # a response body, credential, endpoint, or exception object. It is a base
         # method, not a REQUIRED_SIGNATURES reflection entry.
         def normalize_dispatch_error(error:)
+          return error.outcome if error.is_a?(Errors::InvalidResponseFormat) || error.is_a?(Errors::UnsupportedExecutionFeature)
+
           reason = error.class.name
           reason = 'UnknownError' if reason.nil? || reason.empty?
           Legion::Extensions::Llm::Routing::ProviderOutcome.new(
@@ -767,7 +811,7 @@ module Legion
             !local?
           end
 
-          def resolve_model_id(model_id, config: nil) # rubocop:disable Lint/UnusedMethodArgument
+          def resolve_model_id(model_id, config: nil) # rubocop:disable Lint/UnusedMethodArgument -- provider overrides use the same public signature
             model_id
           end
 
@@ -965,11 +1009,15 @@ module Legion
           }
         end
 
-        def sync_response(connection, payload, additional_headers = {})
+        def sync_response(connection, payload, additional_headers = {}, response_format: nil)
           response = connection.post completion_url, payload do |req|
             req.headers = additional_headers.merge(req.headers) unless additional_headers.empty?
           end
-          parse_completion_response response
+          if response_format.nil?
+            parse_completion_response(response)
+          else
+            parse_completion_response(response, response_format:)
+          end
         end
       end
     end

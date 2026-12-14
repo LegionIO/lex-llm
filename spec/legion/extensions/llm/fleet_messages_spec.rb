@@ -2,8 +2,7 @@
 
 require 'spec_helper'
 
-# rubocop:disable-next RSpec/DescribeClass
-RSpec.describe 'LLM fleet message envelopes' do
+RSpec.describe 'LLM fleet message envelopes' do # rubocop:disable RSpec/DescribeClass
   let(:protocol) { Legion::Extensions::Llm::Fleet::Protocol }
   let(:channel_class) do
     Class.new do

@@ -7,6 +7,7 @@ require 'legion/extensions/llm/fleet/settings'
 require 'legion/extensions/llm/fleet/token_validator'
 require 'legion/extensions/llm/fleet/fleet_envelope'
 require 'legion/extensions/llm/canonical'
+require 'legion/extensions/llm/provider_contract'
 require 'legion/extensions/llm/taxonomies'
 require 'legion/extensions/llm/inventory/errors'
 require 'legion/extensions/llm/inventory/identity'
@@ -35,6 +36,7 @@ module Legion
             raise PolicyError, 'WorkerExecution.call requires registry' if registry.nil?
 
             envelope = FleetEnvelope.wrap(envelope)
+            validate_protocol_version!(envelope)
             claims = nil
             idempotency_key = nil
             claims = validate_identity!(envelope)
@@ -56,10 +58,27 @@ module Legion
             raise
           end
 
+          def validate_protocol_version!(envelope)
+            version = envelope.protocol_version
+            return if version.nil? && !feature_controls?(envelope)
+            raise ContractError, 'protocol_version is required for feature-bearing requests' if version.nil?
+            return if Protocol::SUPPORTED_VERSIONS.include?(version)
+
+            raise ContractError,
+                  "unsupported fleet protocol_version #{version.inspect}"
+          end
+
+          def feature_controls?(envelope)
+            params = envelope.params
+            params.is_a?(Hash) && params.any? do |key, value|
+              %i[response_format required_features].include?(key.to_sym) && !value.nil?
+            end
+          end
+
           def validate_identity!(envelope)
             return true unless responder_setting(:require_auth, default: true)
 
-            TokenValidator.validate!(token: envelope.signed_token, envelope: envelope.to_h)
+            TokenValidator.validate!(token: envelope.signed_token, envelope: envelope.data)
           end
 
           # W6 fail-closed: require_policy with no policy engine configured
@@ -96,9 +115,11 @@ module Legion
             record = available_record!(snapshot, instance_key)
             operation = exact_operation(envelope)
             lane = exact_lane!(snapshot, record, envelope, operation)
+            params = exact_params(envelope)
             lease = registry.acquire(callable_handle: lane.callable_handle)
             begin
-              dispatch_operation(lease.callable, operation, lane.model, exact_params(envelope))
+              validate_callable_features!(lease.callable, params:)
+              dispatch_operation(lease.callable, operation, lane.model, params)
             ensure
               lease.release
             end
@@ -156,6 +177,8 @@ module Legion
           # contract errors (06 §5), not offering mismatches.
           def exact_params(envelope)
             raw = envelope.params || {}
+            raise ContractError, 'params must be a Hash' unless raw.is_a?(Hash)
+
             params = {}
             raw.each do |key, value|
               sym = key.respond_to?(:to_sym) ? key.to_sym : key
@@ -165,7 +188,25 @@ module Legion
             end
             raise ContractError, 'params must not contain model' if params.key?(:model)
 
+            Protocol.validate_arguments!(
+              params: params,
+              version: envelope.protocol_version || Protocol::VERSION,
+              operation: envelope.operation
+            )
             params
+          end
+
+          def validate_callable_features!(callable, params:)
+            required = params[:required_features]
+            if params.key?(:response_format) && !params[:response_format].nil?
+              raise ContractError, 'required_features must be an Array of Strings' unless required.nil? || required.is_a?(Array)
+
+              required = (required || []) | [ProviderContract::RESPONSE_FORMAT_FEATURE]
+            end
+            return if required.nil?
+            raise ContractError, 'required_features must be an Array of Strings' unless required.is_a?(Array) && required.all?(String)
+
+            ProviderContract.require_features!(callable:, required_features: required)
           end
 
           # W4 — the named rehydration boundary: the ONLY place serialized wire
@@ -188,18 +229,29 @@ module Legion
           # messages. The canonical constructors own validation; providers see
           # canonical values regardless of whether dispatch was local or remote.
           # Other operation params retain their operation-specific wire contract.
-          def rehydrate_wire_controls(params:, **)
+          def rehydrate_wire_controls(params:, operation: nil, **)
             normalized = params.dup
-            normalized[:tools] = Legion::Extensions::Llm::Canonical::Request.normalize_tools(params[:tools], name) if params.key?(:tools)
-            normalized[:params] = Legion::Extensions::Llm::Canonical::Request.normalize_params!(params[:params], name) if params.key?(:params)
-            normalized[:thinking] = Legion::Extensions::Llm::Canonical::Request.normalize_thinking!(params[:thinking], name) if params.key?(:thinking)
+            normalized.delete(:required_features)
+            normalized.delete(:metadata)
+            if normalized.key?(:response_format)
+              value = normalized[:response_format]
+              normalized[:response_format] =
+                if value.is_a?(Canonical::ResponseFormat)
+                  value
+                else
+                  Canonical::ResponseFormat.from_hash(value)
+                end
+            end
+            normalized[:tools] = Legion::Extensions::Llm::Canonical::Request.normalize_tools(params[:tools], "Fleet::WorkerExecution##{operation}") if params.key?(:tools)
+            normalized[:params] = Legion::Extensions::Llm::Canonical::Request.normalize_params!(params[:params], "Fleet::WorkerExecution##{operation}") if params.key?(:params)
+            normalized[:thinking] = Legion::Extensions::Llm::Canonical::Request.normalize_thinking!(params[:thinking], "Fleet::WorkerExecution##{operation}") if params.key?(:thinking)
             normalized
           rescue ArgumentError => e
             raise Legion::Extensions::Llm::Fleet::ContractError, e.message, cause: e
           end
 
           def dispatch_operation(callable, operation, model, params)
-            params = rehydrate_wire_controls(params: params) if %i[chat stream_chat count_tokens].include?(operation)
+            params = rehydrate_wire_controls(params:, operation:) if %i[chat stream_chat count_tokens].include?(operation)
 
             case operation
             when :chat

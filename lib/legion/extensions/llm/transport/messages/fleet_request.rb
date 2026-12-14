@@ -77,6 +77,7 @@ module Legion
               require_option!(:routing_key)
               Fleet::Protocol::REQUIRED_FIELDS.each { |key| require_option!(key) }
               require_protocol_version!
+              validate_invocation_arguments!
               @valid = true
             end
 
@@ -85,13 +86,16 @@ module Legion
                 protocol_version: @options[:protocol_version],
                 request_id: @options[:request_id],
                 correlation_id: correlation_id,
+                reply_to: reply_to,
                 idempotency_key: @options[:idempotency_key],
                 operation: @options[:operation],
-                provider: @options[:provider],
-                provider_instance: @options[:provider_instance],
-                model: @options[:model],
-                params: @options[:params] || {},
-                reply_to: reply_to,
+                params: if @options[:protocol_version] == Fleet::Protocol::RESPONSE_FORMAT_VERSION
+                          Fleet::Protocol.require_wire_arguments(
+                            params: @options[:params] || {}, version: @options[:protocol_version], operation: @options[:operation]
+                          )
+                        else
+                          @options[:params] || {}
+                        end,
                 message_context: @options[:message_context],
                 caller: @options[:caller],
                 trace_context: @options[:trace_context],

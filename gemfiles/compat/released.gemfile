@@ -1,0 +1,10 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+gem 'legion-llm', '= 0.16.40'
+gem 'lex-llm', '= 0.8.12'
+gem 'lex-llm-vllm', '= 0.4.9'
+gem 'lex-llm-anthropic', '= 0.3.9'
+gem 'lex-llm-bedrock', '= 0.5.10'
+gem 'webmock', '= 3.26.2'

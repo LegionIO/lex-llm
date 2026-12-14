@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-# rubocop:disable-next Metrics/ParameterLists -- factory methods have many params
 module Legion
   module Extensions
     module Llm
@@ -12,12 +11,12 @@ module Legion
         # Unknown keys fold into metadata — never silently dropped.
         Response = ::Data.define(
           :text, :thinking, :tool_calls, :usage,
-          :stop_reason, :model, :routing, :metadata
+          :stop_reason, :model, :routing, :metadata, :refusal
         ) do
           # Build from keyword args (primary constructor).
-          def self.build(
+          def self.build( # rubocop:disable Metrics/ParameterLists
             text: '', thinking: nil, tool_calls: nil, usage: nil,
-            stop_reason: nil, model: nil, routing: nil, metadata: {}
+            stop_reason: nil, model: nil, routing: nil, metadata: {}, refusal: nil
           )
             new(
               text: text.to_s,
@@ -27,7 +26,7 @@ module Legion
               stop_reason: normalize_stop_reason!(stop_reason, self::BUILD_SITE),
               model: model,
               routing: routing || {},
-              metadata: Strict.metadata!(metadata, self::BUILD_SITE)
+              metadata: Strict.metadata!(metadata, self::BUILD_SITE), refusal:
             )
           end
 
@@ -91,23 +90,39 @@ module Legion
 
           # Whether the response ended due to an error.
           def error?
-            stop_reason == :error
+            %i[error refusal].include?(stop_reason)
+          end
+
+          def with(**changes)
+            self.class.new(**to_h, **changes)
           end
 
           # H1: the single strict constructor — .new runs the same member
           # contract as the factories; the factories fill their defaults and
           # delegate here.
-          Strict.install_strict_new!(self) do |values, site|
+          Strict.install_strict_new!(self, legacy_members: %i[text thinking tool_calls usage stop_reason model routing metadata].freeze) do |values, site|
             values[:thinking] = normalize_thinking!(values[:thinking], site)
             values[:tool_calls] = normalize_tool_calls!(values[:tool_calls], site)
             values[:usage] = normalize_usage!(values[:usage], site)
             values[:stop_reason] = normalize_stop_reason!(values[:stop_reason], site)
             values[:metadata] = Strict.metadata!(values[:metadata], site)
+            refusal = values[:refusal]
+            unless refusal.nil? || (refusal.is_a?(::String) && [Encoding::UTF_8, Encoding::US_ASCII].include?(refusal.encoding) && refusal.valid_encoding?)
+              raise ArgumentError, "#{site}: refusal must be valid UTF-8 text"
+            end
+
+            if values[:stop_reason] == :refusal
+              values[:refusal] = refusal.nil? ? values[:text].to_s : refusal
+              values[:text] = ''
+            elsif !refusal.nil? && !%i[max_tokens content_filter error].include?(values[:stop_reason])
+              values[:stop_reason] = :refusal
+              values[:text] = ''
+            end
             values
           end
         end
 
-        Response::STOP_REASONS = %i[end_turn tool_use max_tokens stop_sequence content_filter error].freeze
+        Response::STOP_REASONS = %i[end_turn tool_use max_tokens stop_sequence content_filter error refusal].freeze
         Response::BUILD_SITE = 'Canonical::Response.build'
         Response::FROM_HASH_SITE = 'Canonical::Response.from_hash'
         Response::NEW_SITE = 'Canonical::Response.new'

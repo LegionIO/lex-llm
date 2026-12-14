@@ -2,8 +2,7 @@
 
 require 'spec_helper'
 
-# rubocop:disable-next RSpec/DescribeClass
-RSpec.describe 'lex-llm.gemspec' do
+RSpec.describe 'lex-llm.gemspec' do # rubocop:disable RSpec/DescribeClass
   subject(:gemspec) { Gem::Specification.load(File.expand_path('../../../../lex-llm.gemspec', __dir__)) }
 
   def runtime_dependency(name)

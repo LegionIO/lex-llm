@@ -8,8 +8,54 @@ jobs:
   ci:
     uses: LegionIO/.github/.github/workflows/ci.yml@main
 
+  released-compatibility:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      BUNDLE_PATH: ${{ github.workspace }}/vendor/compat
+      BUNDLE_FROZEN: "true"
+      LEX_LLM_COMPAT_CANDIDATE_PATH: ${{ github.workspace }}
+      LEX_LLM_COMPAT_OPENAI_PATH: ${{ github.workspace }}/tmp/compat-fixtures/lex-llm-openai-0.6.7
+      LEX_LLM_COMPAT_OUTPUT: tmp/compatibility-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler: "4.0.6"
+          bundler-cache: false
+      - name: Install immutable released fixtures
+        run: |
+          BUNDLE_GEMFILE=gemfiles/compat/released.gemfile bundle install
+          BUNDLE_GEMFILE=gemfiles/compat/candidate.gemfile bundle install
+          BUNDLE_GEMFILE=gemfiles/compat/rollback.gemfile bundle install
+      - name: Install exact required OpenAI artifact
+        run: |
+          mkdir -p tmp/compat-fixtures
+          cd tmp/compat-fixtures
+          gem fetch lex-llm-openai --version 0.6.7 --clear-sources --source https://rubygems.org
+          BUNDLE_GEMFILE="$GITHUB_WORKSPACE/gemfiles/compat/candidate.gemfile" bundle exec ruby -rdigest -rnet/http -rlegion/json -e '
+            metadata = Legion::JSON.load(Net::HTTP.get(URI("https://rubygems.org/api/v2/rubygems/lex-llm-openai/versions/0.6.7.json")))
+            abort "OpenAI artifact checksum mismatch" unless Digest::SHA256.file("lex-llm-openai-0.6.7.gem").hexdigest == metadata.fetch(:sha)'
+          gem unpack lex-llm-openai-0.6.7.gem
+          cd ../..
+          BUNDLE_FROZEN=false BUNDLE_GEMFILE=gemfiles/compat/openai.gemfile bundle install
+          BUNDLE_FROZEN=false BUNDLE_GEMFILE=gemfiles/compat/openai-candidate.gemfile bundle install
+          BUNDLE_FROZEN=false BUNDLE_GEMFILE=gemfiles/compat/openai-rollback.gemfile bundle install
+      - name: Compare released consumers and rollback
+        if: always()
+        run: BUNDLE_GEMFILE=gemfiles/compat/candidate.gemfile bundle exec ruby spec/compatibility/run.rb
+      - name: Preserve compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: released-compatibility
+          path: tmp/compatibility-ci
+          if-no-files-found: error
+
   release:
-    needs: ci
+    needs: [ci, released-compatibility]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: LegionIO/.github/.github/workflows/release.yml@main
     secrets:

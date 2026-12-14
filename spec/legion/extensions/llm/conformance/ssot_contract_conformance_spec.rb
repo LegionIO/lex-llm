@@ -9,8 +9,7 @@ require_relative 'ssot_contract_examples'
 # Kit self-test: the B/F/R shared examples run against a real Provider-derived
 # callable, the real Registry, and the real fleet responder/worker — proving
 # the examples provider gems will load are executable and meaningful.
-# rubocop:disable-next RSpec/DescribeClass, RSpec/MultipleMemoizedHelpers -- kit host
-RSpec.describe 'SSOT v4 contract conformance kit' do
+RSpec.describe 'SSOT v4 contract conformance kit' do # rubocop:disable RSpec/DescribeClass, RSpec/MultipleMemoizedHelpers
   include SsotRegistryHelpers
 
   let(:registry) { Legion::Extensions::Llm::Inventory::Registry }
@@ -34,8 +33,8 @@ RSpec.describe 'SSOT v4 contract conformance kit' do
         Legion::Extensions::Llm::Canonical::Response.build(text: 'ok', model: model, stop_reason: :end_turn)
       end
 
-      # rubocop:disable-next Lint/UnusedMethodArgument -- model: mirrors the 0.8.0 callable contract
-      def stream_chat(messages, model: nil, tools: nil, **_contract, &block)
+      # model: mirrors the 0.8.0 callable contract.
+      def stream_chat(messages, model: nil, tools: nil, **_contract, &block) # rubocop:disable Lint/UnusedMethodArgument
         enforce_canonical_messages!(messages)
         enforce_canonical_tools!(tools)
         block&.call(Legion::Extensions::Llm::Canonical::Chunk.text_delta(delta: 'ok', request_id: nil))

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative 'compatibility/completion'
 module Legion
   module Extensions
     module Llm
@@ -15,13 +16,14 @@ module Legion
 
         module_function
 
-        def stream_response(connection, payload, additional_headers = {}, model: nil, &block)
-          accumulator = StreamAccumulator.new
+        def stream_response(connection, payload, additional_headers = {}, model: nil, response_profile: :baseline, response_format: nil, &block) # rubocop:disable Metrics/ParameterLists
+          accumulator = StreamAccumulator.new(response_format:)
+          emit = proc { |chunk| block&.call(Compatibility::Completion.project_chunk(chunk:, profile: response_profile)) }
 
           begin
             connection.post stream_url, payload do |req|
               req.headers = additional_headers.merge(req.headers) unless additional_headers.empty?
-              on_chunk = build_stream_callback(accumulator, block)
+              on_chunk = build_stream_callback(accumulator, emit)
               log.debug { "Stream callback prepared: #{on_chunk.inspect}" } if Legion::Extensions::Llm.config.log_stream_debug
               if faraday_1?
                 req.options[:on_data] = handle_stream(&on_chunk)
@@ -30,18 +32,18 @@ module Legion
               end
             end
           rescue StandardError => e
-            block&.call(Canonical::Chunk.error_chunk(error: e, request_id: nil))
+            emit.call(Canonical::Chunk.error_chunk(error: e, request_id: nil))
             raise
           end
 
           # Release any text held by the untagged-preamble heuristic so short
           # responses still stream at least one delta to the caller.
-          accumulator.flush_pending_chunk.each { |chunk| block&.call(chunk) }
+          accumulator.flush_pending_chunk.each { |chunk| emit.call(chunk) }
 
           message = accumulator.to_response(model:)
           log.debug { "Stream completed: #{message.text}" }
-          block&.call(Canonical::Chunk.done(request_id: nil, usage: message.usage, stop_reason: message.stop_reason))
-          message
+          emit.call(Canonical::Chunk.done(request_id: nil, usage: message.usage, stop_reason: message.stop_reason))
+          Compatibility::Completion.project_response(response: message, profile: response_profile)
         end
 
         def build_stream_callback(accumulator, block)

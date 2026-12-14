@@ -1,0 +1,4 @@
+# frozen_string_literal: true
+
+eval_gemfile 'candidate.gemfile'
+gem 'lex-llm-openai', '= 0.6.7', path: ENV.fetch('LEX_LLM_COMPAT_OPENAI_PATH')

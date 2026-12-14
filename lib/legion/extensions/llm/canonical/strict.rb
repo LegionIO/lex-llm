@@ -26,13 +26,13 @@ module Legion
           # (validate, a ->(values, site) block returning the normalized
           # values), and delegates. Every construction path — .new, .build,
           # .from_hash — funnels through the same contract.
-          def install_strict_new!(type_class, &validate)
+          def install_strict_new!(type_class, legacy_members: nil, &validate)
             singleton = type_class.singleton_class
             singleton.alias_method(:data_define_new, :new)
             singleton.send(:private, :data_define_new)
 
             singleton.define_method(:new) do |*args, **kwargs|
-              values = Strict.member_values!(self, self::NEW_SITE, args, kwargs)
+              values = Strict.member_values!(self, self::NEW_SITE, args, kwargs, legacy_members:)
               values = validate.call(values, self::NEW_SITE)
               data_define_new(**values)
             end
@@ -43,11 +43,15 @@ module Legion
           # ArgumentError naming the site: mixing both forms, a positional
           # count mismatch, or an unknown member. Members absent from the
           # call map to nil and follow each member's own contract.
-          def member_values!(type_class, site, args, kwargs)
+          def member_values!(type_class, site, args, kwargs, legacy_members: nil)
             members = type_class.members
             raise ArgumentError, "#{site}: pass either positional or keyword members, not both" if args.any? && kwargs.any?
 
             if args.any?
+              if legacy_members && args.size == legacy_members.size
+                return members.to_h { |member| [member, legacy_members.include?(member) ? args[legacy_members.index(member)] : nil] }
+              end
+
               raise ArgumentError, "#{site}: expected #{members.size} positional members, got #{args.size}" unless args.size == members.size
 
               return members.zip(args).to_h

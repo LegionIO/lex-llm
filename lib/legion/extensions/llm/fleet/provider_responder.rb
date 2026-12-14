@@ -141,10 +141,20 @@ module Legion
               message: error.message,
               error_class: error.class.name,
               retryable: retryable_error?(error),
-              metadata: {},
+              metadata: error_metadata(error, envelope:),
               execution_contract: envelope.execution_contract,
               offering_id: envelope.offering_id
             ).publish
+          end
+
+          def error_metadata(error, envelope:)
+            return {} unless envelope.protocol_version == Protocol::RESPONSE_FORMAT_VERSION
+            return {} unless error.respond_to?(:outcome)
+
+            outcome = error.outcome
+            return {} unless outcome.respond_to?(:to_h)
+
+            { outcome: outcome.to_h }
           end
 
           def safe_publish_error(envelope, error)
@@ -196,9 +206,10 @@ module Legion
 
           # P3: explicit version — no default fill.
           def validate_protocol_version!(envelope)
-            return if envelope.protocol_version == Protocol::VERSION
+            return if Protocol::SUPPORTED_VERSIONS.include?(envelope.protocol_version)
 
-            raise ArgumentError, "protocol_version must be #{Protocol::VERSION}"
+            raise ArgumentError,
+                  'protocol_version must be 3 or 4'
           end
 
           def validate_provider_family!(envelope, provider_family)
@@ -236,6 +247,7 @@ module Legion
             return 'configuration_error' if error.is_a?(ConfigurationError)
             return 'policy_error' if error.is_a?(WorkerExecution::PolicyError)
             return 'contract_error' if error.is_a?(ContractError)
+            return 'invalid_request' if error.respond_to?(:outcome) && error.outcome&.kind == :invalid_request
 
             'provider_error'
           end

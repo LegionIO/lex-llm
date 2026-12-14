@@ -25,9 +25,20 @@ module Legion
             with || mask ? '/v1/images/edits' : '/v1/images/generations'
           end
 
+          def legacy_response_format_policy = :params_first
+
+          def validate_response_format!(model:, response_format:, **) # rubocop:disable Naming/PredicateMethod -- raises on invalid controls
+            super
+            if response_format.type == :json_schema && !response_format.name.match?(/\A[A-Za-z0-9_-]{1,64}\z/)
+              raise Errors::InvalidResponseFormat.new(field: :name, constraint: :openai_identifier)
+            end
+
+            true
+          end
+
           private
 
-          def render_payload(messages, tools:, model:, stream:, schema:, thinking:, params:, tool_prefs:) # rubocop:disable Metrics/ParameterLists
+          def render_payload(messages, tools:, model:, stream:, thinking:, params:, tool_prefs:, schema: nil, response_format: nil) # rubocop:disable Metrics/ParameterLists
             payload = {
               model: model,
               messages: format_openai_messages(messages),
@@ -35,12 +46,19 @@ module Legion
               stream: stream,
               tools: format_openai_tools(tools),
               tool_choice: openai_tool_choice(tool_prefs),
-              response_format: openai_response_format(schema),
+              response_format: response_format.nil? ? openai_response_format(schema) : canonical_openai_response_format(response_format:),
               reasoning_effort: openai_reasoning_effort(thinking)
             }.compact
             payload.merge!(openai_payload_params(params))
             payload[:stream_options] = { include_usage: true } if stream && stream_usage_supported?
             payload
+          end
+
+          def canonical_openai_response_format(response_format:, **)
+            return { type: response_format.type.to_s } unless response_format.type == :json_schema
+
+            { type: 'json_schema', json_schema: { schema: response_format.schema, name: response_format.name,
+                                                  description: response_format.description, strict: response_format.strict }.compact }
           end
 
           # Canonical Params → OpenAI wire keys (edge translation, O03a).
@@ -178,22 +196,22 @@ module Legion
           end
 
           # One response-parse boundary (08 R2): returns Canonical::Response.
-          def parse_completion_response(response)
+          def parse_completion_response(response, response_format: nil)
             body = response.body
             choice = Array(body['choices']).first || {}
             message = choice['message'] || {}
             extraction = Responses::ThinkingExtractor.extract(
-              message['content'],
+              response_format && response_format.type != :text ? nil : message['content'],
               metadata: thinking_metadata(message)
             )
 
             Canonical::Response.build(
-              text: extraction.content,
+              text: response_format && response_format.type != :text ? message['content'] : extraction.content,
               thinking: thinking_value(extraction),
               tool_calls: parse_tool_calls(message['tool_calls']),
               usage: openai_usage_to_canonical(body['usage']),
               stop_reason: stop_reason_lookup(body.dig('choices', 0, 'finish_reason')),
-              model: body['model']
+              model: body['model'], refusal: message['refusal']
             )
           end
 
@@ -245,6 +263,9 @@ module Legion
             end
             content = delta['content']
             chunks << Canonical::Chunk.text_delta(delta: content.to_s, request_id: nil) if content
+            chunks << Canonical::Chunk.refusal_delta(delta: delta['refusal'], request_id: nil) unless delta['refusal'].nil?
+            snapshot = choice['message']
+            chunks << Canonical::Chunk.refusal_delta(delta: snapshot['refusal'], request_id: nil, metadata: { snapshot: true }) if snapshot && !snapshot['refusal'].nil?
             chunks.concat(parse_streaming_tool_calls(delta['tool_calls']))
             canonical_usage = openai_usage_to_canonical(usage)
             chunks << Canonical::Chunk.usage_chunk(usage: canonical_usage, request_id: nil) if canonical_usage

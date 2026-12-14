@@ -10,7 +10,7 @@ module Legion
       # differences silently mismatch and the router returns no lane.
       module Capabilities
         CANONICAL = %i[
-          completion embedding streaming tools vision thinking structured_output
+          completion embedding streaming tools vision thinking structured_output json_mode
           moderation image audio_transcription audio_speech responses
         ].freeze
 
