@@ -9,7 +9,7 @@ require_relative 'ssot_contract_examples'
 # Kit self-test: the B/F/R shared examples run against a real Provider-derived
 # callable, the real Registry, and the real fleet responder/worker — proving
 # the examples provider gems will load are executable and meaningful.
-# rubocop:disable-next RSpec/DescribeClass, RSpec/MultipleMemoizedHelpers -- kit host
+# rubocop:disable RSpec/DescribeClass, RSpec/MultipleMemoizedHelpers -- shared conformance kit host
 RSpec.describe 'SSOT v4 contract conformance kit' do
   include SsotRegistryHelpers
 
@@ -28,14 +28,13 @@ RSpec.describe 'SSOT v4 contract conformance kit' do
       def self.configuration_requirements = []
       def api_base = 'https://kit.invalid'
 
-      def chat(messages, model:, tools: nil, **_rest)
+      def chat(messages, model:, tools: nil, **)
         enforce_canonical_messages!(messages)
         enforce_canonical_tools!(tools)
         Legion::Extensions::Llm::Canonical::Response.build(text: 'ok', model: model, stop_reason: :end_turn)
       end
 
-      # rubocop:disable-next Lint/UnusedMethodArgument -- model: mirrors the 0.8.0 callable contract
-      def stream_chat(messages, model: nil, tools: nil, **_contract, &block)
+      def stream_chat(messages, model: nil, tools: nil, **, &block) # rubocop:disable Lint/UnusedMethodArgument -- mirrors the callable contract
         enforce_canonical_messages!(messages)
         enforce_canonical_tools!(tools)
         block&.call(Legion::Extensions::Llm::Canonical::Chunk.text_delta(delta: 'ok', request_id: nil))
@@ -44,7 +43,7 @@ RSpec.describe 'SSOT v4 contract conformance kit' do
         nil
       end
 
-      def count_tokens(messages:, **_contract)
+      def count_tokens(messages:, **)
         enforce_canonical_messages!(messages)
         1
       end
@@ -126,3 +125,5 @@ RSpec.describe 'SSOT v4 contract conformance kit' do
   it_behaves_like 'R4 — weight law (07 §4)'
   it_behaves_like 'R5 — callable lifecycle (07 §6)'
 end
+
+# rubocop:enable RSpec/DescribeClass, RSpec/MultipleMemoizedHelpers

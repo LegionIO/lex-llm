@@ -35,7 +35,7 @@ Gem::Specification.new do |spec|
   spec.add_dependency 'faraday-multipart', '>= 1'
   spec.add_dependency 'faraday-net_http', '>= 1'
   spec.add_dependency 'faraday-retry', '>= 1'
-  spec.add_dependency 'faraday-typhoeus', '>= 0.2'
+  spec.add_dependency 'faraday-typhoeus', '>= 2.0'
   spec.add_dependency 'legion-cache', '>= 1.3.0'
   spec.add_dependency 'legion-crypt', '>= 1.5.1'
   spec.add_dependency 'legion-json', '>= 1.2.1'
@@ -44,4 +44,5 @@ Gem::Specification.new do |spec|
   spec.add_dependency 'legion-transport', '>= 1.4.31'
   spec.add_dependency 'marcel', '~> 1'
   spec.add_dependency 'ruby_llm-schema', '~> 0'
+  spec.add_dependency 'typhoeus', '>= 1.8.0'
 end

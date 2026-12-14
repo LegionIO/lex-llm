@@ -53,6 +53,7 @@ module Legion
           @connection.post url, payload do |req|
             req.headers.merge! @provider.headers if @provider.respond_to?(:headers)
             yield req if block_given?
+            setup_stream_timeout(req)
           end
         end
 
@@ -60,6 +61,7 @@ module Legion
           @connection.get url do |req|
             req.headers.merge! @provider.headers if @provider.respond_to?(:headers)
             yield req if block_given?
+            setup_stream_timeout(req)
           end
         end
 
@@ -78,6 +80,36 @@ module Legion
 
         def setup_timeout(faraday)
           faraday.options.timeout = @config.request_timeout
+          faraday.options.open_timeout = @config.open_timeout
+        end
+
+        def setup_stream_timeout(request)
+          return unless request.options.on_data
+
+          idle_timeout = @config.stream_idle_timeout
+          raise ArgumentError, 'stream_idle_timeout must be a positive finite number' unless idle_timeout.is_a?(Numeric) && idle_timeout.positive? && idle_timeout.finite?
+
+          # Net::HTTP bounds each read; libcurl receives the same request-local
+          # maximum-gap policy through its progress callback. Neither adapter
+          # receives a total-transfer deadline for a streaming request.
+          request.options.write_timeout ||= request.options.timeout
+          request.options.timeout = nil
+          request.options.read_timeout = idle_timeout
+          last_bytes = 0
+          last_progress_at = monotonic_time
+          idle_callback = lambda do |_user_data, _download_total, downloaded, _upload_total, _uploaded|
+            now = monotonic_time
+            if downloaded > last_bytes
+              last_bytes = downloaded
+              last_progress_at = now
+            end
+            (now - last_progress_at) > idle_timeout ? 1 : 0
+          end
+          request.options.context = (request.options.context || {}).merge(llm_stream_idle_callback: idle_callback)
+        end
+
+        def monotonic_time
+          ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
         end
 
         def setup_logging(faraday)
@@ -117,7 +149,7 @@ module Legion
             interval: @config.retry_interval,
             interval_randomness: @config.retry_interval_randomness,
             backoff_factor: @config.retry_backoff_factor,
-            methods: Faraday::Retry::Middleware::IDEMPOTENT_METHODS + [:post],
+            methods: Faraday::Retry::Middleware::IDEMPOTENT_METHODS,
             exceptions: retry_exceptions
           }
         end
@@ -131,8 +163,10 @@ module Legion
           # Prefer typhoeus (libcurl) over net_http to avoid Ruby 4.0 + net-http-0.9.1 SSL issues
           begin
             require 'faraday/typhoeus'
-            faraday.adapter :typhoeus
-          rescue LoadError
+            require_relative 'connection/typhoeus'
+            faraday.adapter Legion::Extensions::Llm::Connection::Typhoeus
+          rescue LoadError => e
+            log.debug { "libcurl adapter unavailable; using net-http: #{e.message}" }
             faraday.adapter :net_http
           end
           faraday.use :llm_errors, provider: @provider

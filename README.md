@@ -529,6 +529,27 @@ Key settings paths:
 - `extensions.llm.model_whitelist` / `model_blacklist` -- provider-level model filters
 - `extensions.llm.<family>.instance.<name>.model_whitelist` -- per-instance override
 
+### HTTP deadlines and retries
+
+`Legion::Extensions::Llm::Configuration` exposes separate deadlines:
+
+| Option | Default (seconds) | Scope |
+|---|---:|---|
+| `open_timeout` | 5 | Connection establishment |
+| `request_timeout` | 300 | Non-streaming request duration |
+| `stream_idle_timeout` | 300 | Maximum gap without response progress |
+
+Streaming requests remove the total-transfer deadline on both Net::HTTP and
+Typhoeus. A progressing stream can exceed `request_timeout`; a stalled stream
+still fails. Typhoeus reports its idle callback abort as `Faraday::ConnectionFailed`,
+while Net::HTTP reports `Faraday::TimeoutError`. Request-local deadline state
+does not mutate a caller's shared or frozen context.
+
+Automatic connection retries apply only to idempotent HTTP methods. Generation
+POSTs are not replayed after timeouts or provider errors; cross-lane failover
+belongs to the caller's router.
+
+
 ### TLS verification and custom certificate authorities
 
 Shared provider inference, catalog discovery, and readiness connections read

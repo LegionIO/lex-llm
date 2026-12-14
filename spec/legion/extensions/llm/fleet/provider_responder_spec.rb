@@ -11,7 +11,7 @@ RSpec.describe Legion::Extensions::Llm::Fleet::ProviderResponder do
   let(:key) { instance_key(family: 'ollama', instance: 'default') }
   let(:callable) do
     Class.new do
-      def chat(messages, model:, **_params)
+      def chat(messages, model:, **)
         Legion::Extensions::Llm::Canonical::Response.build(
           text: "chat #{model} #{messages.first.text}",
           model: model,

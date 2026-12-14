@@ -2,7 +2,7 @@
 
 require 'spec_helper'
 
-# rubocop:disable-next RSpec/DescribeClass
+# rubocop:disable RSpec/DescribeClass -- exercises packaged gem metadata
 RSpec.describe 'lex-llm.gemspec' do
   subject(:gemspec) { Gem::Specification.load(File.expand_path('../../../../lex-llm.gemspec', __dir__)) }
 
@@ -22,3 +22,5 @@ RSpec.describe 'lex-llm.gemspec' do
     expect(gemspec.name).to eq('lex-llm')
   end
 end
+
+# rubocop:enable RSpec/DescribeClass
