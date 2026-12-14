@@ -8,6 +8,8 @@ RSpec.describe Legion::Extensions::Llm::Configuration do
 
     it 'applies core default values' do
       expect(config.request_timeout).to eq(300)
+      expect(config.open_timeout).to eq(5)
+      expect(config.stream_idle_timeout).to eq(300)
       expect(config.max_retries).to eq(3)
       expect(config.retry_interval).to eq(0.1)
       expect(config.retry_backoff_factor).to eq(2)
@@ -15,7 +17,7 @@ RSpec.describe Legion::Extensions::Llm::Configuration do
     end
 
     it 'exposes a discoverable options API' do
-      expect(described_class.options).to include(:request_timeout)
+      expect(described_class.options).to include(:request_timeout, :open_timeout, :stream_idle_timeout)
     end
 
     it 'declares no model-defaulting options (H4: model choice belongs to the router)' do

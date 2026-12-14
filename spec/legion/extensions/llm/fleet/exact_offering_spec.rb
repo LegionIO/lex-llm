@@ -161,9 +161,7 @@ RSpec.describe Legion::Extensions::Llm::Fleet::ExactOffering do
       ]
 
       %w[chat stream_chat count_tokens].each do |operation|
-        wire_envelope = Legion::JSON.load(
-          Legion::JSON.dump(exact_envelope(operation: operation, params: { messages: raw_messages }))
-        )
+        wire_envelope = Legion::JSON.load(Legion::JSON.dump(exact_envelope(operation: operation, params: { messages: raw_messages })))
         worker.call(envelope: wire_envelope, registry: inventory::Registry)
       end
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.13 - 2026-12-13
+
+### Fixed
+- Separate connection establishment from request duration with a five-second `open_timeout`.
+- Bound streamed responses by `stream_idle_timeout` rather than total transfer duration, preserving progressing streams in Net::HTTP and Typhoeus.
+- Use libcurl's five-argument transfer callback contract and independent request-local deadline state, including shared or frozen caller contexts.
+- Stop automatic connection-level generation POST retries while retaining idempotent-method retries.
+
+### Dependencies
+- Require Faraday's Typhoeus adapter 2.0 and Typhoeus 1.8 for the native request extension point and corrected Ethon transfer callback ABI.
+
 ## 0.8.12 - 2026-11-23
 
 ### Fixed

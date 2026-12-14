@@ -2,7 +2,7 @@
 
 require 'spec_helper'
 
-# rubocop:disable-next RSpec/DescribeClass
+# rubocop:disable RSpec/DescribeClass -- covers the fleet message family
 RSpec.describe 'LLM fleet message envelopes' do
   let(:protocol) { Legion::Extensions::Llm::Fleet::Protocol }
   let(:channel_class) do
@@ -10,7 +10,7 @@ RSpec.describe 'LLM fleet message envelopes' do
       attr_accessor :default_exchange
 
       def on_return; end
-      def confirm_select(**_kwargs); end
+      def confirm_select(**); end
       def wait_for_confirms; end
     end
   end
@@ -433,3 +433,5 @@ RSpec.describe 'LLM fleet message envelopes' do
     end
   end
 end
+
+# rubocop:enable RSpec/DescribeClass

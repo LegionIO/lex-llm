@@ -1,0 +1,24 @@
+# frozen_string_literal: true
+
+module Legion
+  module Extensions
+    module Llm
+      class Connection
+        # Installs the request-local libcurl idle deadline callback.
+        class Typhoeus < Faraday::Adapter::Typhoeus
+          private
+
+          def typhoeus_request(env)
+            super.tap do |request|
+              callback = env[:request].context&.[](:llm_stream_idle_callback)
+              if callback
+                request.options[:noprogress] = 0
+                request.options[:xferinfofunction] = callback
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end

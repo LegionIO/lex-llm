@@ -71,6 +71,8 @@ module Legion
         # (the second inventory) — the SSOT registry is the only inventory.
 
         option :request_timeout, 300
+        option :open_timeout, 5
+        option :stream_idle_timeout, 300
         option :max_retries, 3
         option :retry_interval, 0.1
         option :retry_backoff_factor, 2
