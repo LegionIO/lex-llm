@@ -2,8 +2,8 @@
 
 source 'https://rubygems.org'
 
-# Rollback keeps released consumers unchanged and uses the candidate shared
-# release, proving the consumer rollback boundary rather than rerunning base.
+# Rollback end state matches candidate: released core/providers and new shared.
+# This fixture does not exercise an upgrade/rollback deployment transition.
 gem 'legion-llm', '= 0.16.40'
 gem 'lex-llm-vllm', '= 0.4.9'
 gem 'lex-llm-anthropic', '= 0.3.9'

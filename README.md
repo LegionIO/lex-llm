@@ -126,6 +126,11 @@ shared provider and the released Executor, checking callback text and terminals.
 Each run discards prior payload evidence before launching its fixture process.
 It uses captured HTTP/transport, not live inference or a broker.
 
+The rollback profile intentionally has the same dependency graph as candidate:
+released core/providers with the new shared gem retained. It verifies that
+rollback end state, not an upgrade-to-rollback deployment transition or persisted
+state migration; the duplicate process is not independent transition evidence.
+
 ```sh
 export LEX_LLM_COMPAT_CANDIDATE_PATH="$PWD"
 export BUNDLE_PATH="$PWD/vendor/compat"
