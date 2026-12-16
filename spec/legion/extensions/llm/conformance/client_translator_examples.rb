@@ -10,7 +10,6 @@
 #
 # Usage:
 #   it_behaves_like 'a canonical client translator', MyClientTranslatorClass
-# rubocop:disable-next Lint/NonLocalExitFromIterator -- return guard is idiomatic in shared_example blocks
 RSpec.shared_examples 'a canonical client translator' do |translator_class|
   let(:translator) { translator_class.new }
   let(:canonical) { Legion::Extensions::Llm::Canonical }
@@ -23,10 +22,10 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
       end
 
       it 'returns a Canonical::Request' do
-        return unless translator.respond_to?(:format_request)
+        return unless translator.respond_to?(:format_request) # rubocop:disable Lint/NonLocalExitFromIterator
 
         formatted = translator.format_request(canonical_req)
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         parsed = translator.parse_request(formatted, {})
         expect(parsed).to be_a(canonical::Request)
@@ -41,10 +40,10 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
       end
 
       it 'preserves the system prompt' do
-        return unless translator.respond_to?(:format_request)
+        return unless translator.respond_to?(:format_request) # rubocop:disable Lint/NonLocalExitFromIterator
 
         formatted = translator.format_request(canonical_req)
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         parsed = translator.parse_request(formatted, {})
         expect(parsed.system).to be_a(String)
@@ -58,10 +57,10 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
       end
 
       it 'preserves tool definitions' do
-        return unless translator.respond_to?(:format_request)
+        return unless translator.respond_to?(:format_request) # rubocop:disable Lint/NonLocalExitFromIterator
 
         formatted = translator.format_request(canonical_req)
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         parsed = translator.parse_request(formatted, {})
         expect(parsed.tools).to be_a(Hash)
@@ -75,10 +74,10 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
       end
 
       it 'preserves thinking configuration' do
-        return unless translator.respond_to?(:format_request)
+        return unless translator.respond_to?(:format_request) # rubocop:disable Lint/NonLocalExitFromIterator
 
         formatted = translator.format_request(canonical_req)
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         parsed = translator.parse_request(formatted, {})
         expect(parsed.thinking).to be_a(canonical::Thinking::Config)
@@ -92,10 +91,10 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
       end
 
       it 'preserves sampling parameters' do
-        return unless translator.respond_to?(:format_request)
+        return unless translator.respond_to?(:format_request) # rubocop:disable Lint/NonLocalExitFromIterator
 
         formatted = translator.format_request(canonical_req)
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         parsed = translator.parse_request(formatted, {})
         expect(parsed.params).to be_a(canonical::Params)
@@ -176,7 +175,7 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
         chunk = canonical::Chunk.from_hash(text_chunk_hash)
         formatted = translator.format_chunk(chunk)
 
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         expect(formatted).to be_a(Hash)
         formatted_str = formatted.to_s
@@ -188,7 +187,7 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
         chunk = canonical::Chunk.from_hash(done_chunk_hash)
         formatted = translator.format_chunk(chunk)
 
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         expect(formatted).to be_a(Hash)
       end
@@ -203,7 +202,7 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
         chunk = canonical::Chunk.from_hash(thinking_chunk_hash)
         formatted = translator.format_chunk(chunk)
 
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         expect(formatted).to be_a(Hash)
       end
@@ -218,7 +217,7 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
         chunk = canonical::Chunk.from_hash(tool_chunk_hash)
         formatted = translator.format_chunk(chunk)
 
-        return unless formatted
+        return unless formatted # rubocop:disable Lint/NonLocalExitFromIterator
 
         expect(formatted).to be_a(Hash)
         formatted_str = formatted.to_s.downcase
@@ -245,7 +244,7 @@ RSpec.shared_examples 'a canonical client translator' do |translator_class|
       end
 
       it 'preserves message content through format/parse cycle' do
-        return unless translator.respond_to?(:format_request)
+        return unless translator.respond_to?(:format_request) # rubocop:disable Lint/NonLocalExitFromIterator
 
         formatted = translator.format_request(canonical_req)
         parsed = translator.parse_request(formatted, {})

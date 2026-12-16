@@ -194,15 +194,15 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       let(:tool) { Legion::Extensions::Llm::Canonical::ToolDefinition.build(name: 'get_weather') }
 
       before do
-        allow(provider).to receive(:sync_response).and_return('ok') # -- stream_response's model: kwarg is not exercised here
+        allow(provider).to receive(:sync_response).and_return(Legion::Extensions::Llm::Canonical::Response.build(text: 'ok'))
         allow(provider).to receive(:stream_response) { |_connection, _payload, _headers, **_opts, &stream_block| stream_block&.call('c') }
       end
 
       it 'accepts Hash<name, Canonical::ToolDefinition> through chat and stream_chat' do
-        expect(provider.chat([], model: 'test-model', tools: { get_weather: tool })).to eq('ok')
+        expect(provider.chat([], model: 'test-model', tools: { get_weather: tool }).text).to eq('ok')
         expect do
-          # rubocop:disable-next Lint/EmptyBlock -- the streamed chunk is consumed by the stub
-          provider.stream_chat([], model: 'test-model', tools: { get_weather: tool }) { |_c| }
+          # The streamed chunk is consumed by the stub.
+          provider.stream_chat([], model: 'test-model', tools: { get_weather: tool }) { |_c| } # rubocop:disable Lint/EmptyBlock
         end.not_to raise_error
       end
 

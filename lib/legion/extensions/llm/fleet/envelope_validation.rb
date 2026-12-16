@@ -22,14 +22,23 @@ module Legion
             raise ArgumentError, "#{key} is required"
           end
 
-          # P3: explicit version — a missing protocol_version raises; there is
-          # no default fill.
+          # Transport messages require an explicit supported version. The direct
+          # worker boundary has a separate missing-version compatibility rule.
           def require_protocol_version!
             version = @options[:protocol_version]
             raise ArgumentError, 'protocol_version is required' if version.nil?
-            return if version == Fleet::Protocol::VERSION
+            return if Fleet::Protocol::SUPPORTED_VERSIONS.include?(version)
 
-            raise ArgumentError, "protocol_version must be #{Fleet::Protocol::VERSION}"
+            raise ArgumentError,
+                  'protocol_version must be 3 or 4'
+          end
+
+          def validate_invocation_arguments!
+            Fleet::Protocol.validate_arguments!(
+              params: @options[:params] || {},
+              version: @options[:protocol_version],
+              operation: @options[:operation]
+            )
           end
         end
       end

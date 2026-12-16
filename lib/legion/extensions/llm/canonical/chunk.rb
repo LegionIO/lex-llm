@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# rubocop:disable-next Metrics/ParameterLists -- factory methods have many params
+# rubocop:disable Metrics/ParameterLists -- factories preserve the canonical record fields
 module Legion
   module Extensions
     module Llm
@@ -47,6 +47,10 @@ module Legion
               type: :text_delta, delta:, request_id:, conversation_id:, exchange_id:,
               index:, block_index:, item_id:, stop_reason:, usage:
             )
+          end
+
+          def self.refusal_delta(delta:, request_id:, **)
+            build(type: :refusal_delta, delta:, request_id:, **)
           end
 
           # Build a thinking delta chunk.
@@ -129,7 +133,14 @@ module Legion
           # tool_call member: the delta fragment (Hash) or a full ToolCall; nil allowed.
           def self.normalize_tool_call!(tool_call, site)
             return nil if tool_call.nil?
-            return tool_call if tool_call.is_a?(::Hash) || tool_call.is_a?(ToolCall)
+            return tool_call if tool_call.is_a?(ToolCall)
+
+            if tool_call.is_a?(::Hash)
+              arguments = tool_call[:arguments] || tool_call['arguments']
+              return ToolCall.from_hash(tool_call) if arguments.is_a?(::Hash) && (tool_call.key?(:name) || tool_call.key?('name'))
+
+              return tool_call
+            end
 
             Strict.expect_type!(tool_call, [::Hash, ToolCall], site, :tool_call)
           end
@@ -171,8 +182,13 @@ module Legion
             to_h.to_json(*)
           end
 
+          def with(**changes)
+            self.class.new(**to_h, **changes)
+          end
+
           # Type predicate helpers.
           def text_delta? = type == :text_delta
+          def refusal_delta? = type == :refusal_delta
           def thinking_delta? = type == :thinking_delta
           def tool_call_delta? = type == :tool_call_delta
           def usage? = type == :usage
@@ -195,11 +211,16 @@ module Legion
             values[:tool_call] = normalize_tool_call!(values[:tool_call], site)
             values[:usage] = normalize_usage!(values[:usage], site)
             values[:metadata] = Strict.metadata!(values[:metadata], site)
+            if values[:type] == :refusal_delta && !(values[:delta].is_a?(::String) && [Encoding::UTF_8,
+                                                                                       Encoding::US_ASCII].include?(values[:delta].encoding) && values[:delta].valid_encoding?)
+              raise ArgumentError, "#{site}: refusal delta must be valid UTF-8 text"
+            end
+
             values
           end
         end
 
-        Chunk::CHUNK_TYPES = %i[text_delta thinking_delta tool_call_delta usage done error].freeze
+        Chunk::CHUNK_TYPES = %i[text_delta thinking_delta tool_call_delta refusal_delta usage done error].freeze
         Chunk::BUILD_SITE = 'Canonical::Chunk.build'
         Chunk::FROM_HASH_SITE = 'Canonical::Chunk.from_hash'
         Chunk::NEW_SITE = 'Canonical::Chunk.new'
@@ -207,3 +228,5 @@ module Legion
     end
   end
 end
+
+# rubocop:enable Metrics/ParameterLists

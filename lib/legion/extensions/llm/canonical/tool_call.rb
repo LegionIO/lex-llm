@@ -2,7 +2,6 @@
 
 require 'securerandom'
 
-# rubocop:disable-next Metrics/ParameterLists -- factory methods have many params
 module Legion
   module Extensions
     module Llm
@@ -18,16 +17,16 @@ module Legion
           :id, :exchange_id, :name, :arguments, :source,
           :status, :duration_ms, :result, :error,
           :started_at, :finished_at, :category,
-          :data_handling_classification, :policy_decision, :metadata
+          :data_handling_classification, :policy_decision, :metadata, :execution_id
         ) do
           # Build from keyword args (primary constructor).
           # arguments: nil means "no arguments" and normalizes to {} (documented
           # default, not tolerance).
-          def self.build(
+          def self.build( # rubocop:disable Metrics/ParameterLists
             name:, id: nil, exchange_id: nil, arguments: nil, source: nil,
             status: nil, duration_ms: nil, result: nil, error: nil,
             started_at: nil, finished_at: nil, category: nil,
-            data_handling_classification: nil, policy_decision: nil, metadata: {}
+            data_handling_classification: nil, policy_decision: nil, metadata: {}, execution_id: nil
           )
             new(
               id: id || "call_#{SecureRandom.hex(12)}",
@@ -44,7 +43,7 @@ module Legion
               category: category,
               data_handling_classification: data_handling_classification,
               policy_decision: policy_decision,
-              metadata: Strict.metadata!(metadata, self::BUILD_SITE)
+              metadata: Strict.metadata!(metadata, self::BUILD_SITE), execution_id:
             )
           end
 
@@ -83,7 +82,7 @@ module Legion
               category: category,
               data_handling_classification: data_handling_classification,
               policy_decision: policy_decision,
-              metadata: metadata
+              metadata: metadata, execution_id: execution_id
             )
           end
 
@@ -110,15 +109,22 @@ module Legion
             to_h.to_json(*)
           end
 
+          def with(**changes)
+            self.class.new(**to_h, **changes)
+          end
+
           # H1: the single strict constructor — .new runs the same member
           # contract as the factories; the factories fill their defaults and
           # delegate here.
-          Strict.install_strict_new!(self) do |values, site|
+          Strict.install_strict_new!(self,
+                                     legacy_members: %i[id exchange_id name arguments source status duration_ms result error started_at finished_at
+                                                        category data_handling_classification policy_decision metadata].freeze) do |values, site|
             values[:name] = Strict.expect_type!(values[:name], [::String], site, :name)
             values[:arguments] = values[:arguments].nil? ? {} : Strict.expect_type!(values[:arguments], [::Hash], site, :arguments)
             values[:source] = normalize_enum!(values[:source], self::SOURCE_VALUES, site, :source)
             values[:status] = normalize_enum!(values[:status], self::STATUS_VALUES, site, :status)
             values[:metadata] = Strict.metadata!(values[:metadata], site)
+            values[:execution_id] = Strict.expect_type!(values[:execution_id], [::String], site, :execution_id)
             values
           end
         end

@@ -1,0 +1,15 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+# This file is generated for the compatibility matrix. The candidate shared
+# gem is selected by the guarded local path from the runner.
+gem 'legion-llm', '= 0.16.40'
+gem 'lex-llm-vllm', '= 0.4.9'
+gem 'lex-llm-anthropic', '= 0.3.9'
+gem 'lex-llm-bedrock', '= 0.5.10'
+candidate_path = ENV.fetch('LEX_LLM_COMPAT_CANDIDATE_PATH')
+raise 'candidate path must be the current lex-llm checkout' unless
+  File.expand_path(candidate_path, __dir__) == File.expand_path('../..', __dir__)
+gem 'lex-llm', '= 0.9.0', path: '../..'
+gem 'webmock', '= 3.26.2'

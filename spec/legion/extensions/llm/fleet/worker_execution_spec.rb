@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'spec_helper'
+require 'legion/crypt'
 require 'legion/extensions/llm/fleet/worker_execution'
 require 'support/ssot_registry_helpers'
 
@@ -67,6 +67,168 @@ RSpec.describe Legion::Extensions::Llm::Fleet::WorkerExecution do
     expect(response).to be_a(Legion::Extensions::Llm::Canonical::Response)
     expect(response.text).to eq('gemma4:hello')
     expect(callable.dispatched.first[:first]).to be_a(Legion::Extensions::Llm::Canonical::Message)
+  end
+
+  it 'validates required features before stripping transport controls' do
+    request = envelope.merge(
+      protocol_version: 4,
+      params: envelope[:params].merge(required_features: ['unsupported.feature'], metadata: { transport: true })
+    )
+
+    expect do
+      described_class.call(envelope: request, registry: registry)
+    end.to raise_error(Legion::Extensions::Llm::Errors::UnsupportedExecutionFeature)
+    expect(callable.dispatched).to be_empty
+  end
+
+  it 'strips transport controls from exact non-message dispatches while preserving operation arguments' do
+    strict_callable = Class.new do
+      attr_reader :dispatched
+
+      def initialize
+        @dispatched = []
+      end
+
+      def embed(text:, model:, dimensions:, params:)
+        @dispatched << { operation: :embed, text:, model:, dimensions:, params: }
+        Legion::Extensions::Llm::Canonical::Response.build(text: 'embedded', model: model)
+      end
+
+      def moderate(input:, model:)
+        @dispatched << { operation: :moderate, input:, model: }
+        Legion::Extensions::Llm::Canonical::Response.build(text: 'moderated', model: model)
+      end
+    end.new
+    canonical_params = Legion::Extensions::Llm::Canonical::Params.build(temperature: 0.25, metadata: { request: 'preserved' })
+
+    [
+      {
+        operation: 'embed',
+        params: {
+          text: 'hello', dimensions: 3, required_features: [], metadata: { transport: true },
+          params: { temperature: 0.25, metadata: { request: 'preserved' } }
+        },
+        supported: %i[embed]
+      },
+      {
+        operation: 'embed',
+        params: {
+          text: 'typed', dimensions: 3, required_features: [], metadata: { transport: true },
+          params: canonical_params
+        },
+        supported: %i[embed]
+      },
+      {
+        operation: 'moderate',
+        params: { input: 'hello', required_features: [], metadata: { transport: true } },
+        supported: %i[moderate]
+      }
+    ].each_with_index do |request, index|
+      request_key = instance_key(family: 'vllm', instance: "strict-#{index}")
+      claim_and_activate(key: request_key, callable: strict_callable, coordinator: probe_coordinator(request_key),
+                         model: 'gemma4', supported: request[:supported])
+      request_envelope = envelope.merge(
+        protocol_version: 4, provider_instance: request_key.instance_id, operation: request[:operation], params: request[:params],
+        offering_id: registry.snapshot.lanes_for(instance_key: request_key).first.lane_id
+      )
+
+      expect { described_class.call(envelope: request_envelope, registry: registry) }.not_to raise_error
+    end
+
+    expect(strict_callable.dispatched).to include(
+      operation: :embed, text: 'hello', model: 'gemma4', dimensions: 3,
+      params: { temperature: 0.25, metadata: { request: 'preserved' } }
+    )
+    expect(strict_callable.dispatched).to include(operation: :moderate, input: 'hello', model: 'gemma4')
+    expect(strict_callable.dispatched.first[:params][:metadata]).to eq(request: 'preserved')
+    expect(strict_callable.dispatched).to include(
+      operation: :embed, text: 'typed', model: 'gemma4', dimensions: 3, params: canonical_params
+    )
+    expect(strict_callable.dispatched[1][:params].metadata).to eq(request: 'preserved')
+  end
+
+  it 'treats nil response_format as absent for missing-version, v3, and v4 calls' do
+    strict_callable = Class.new do
+      attr_reader :call_count
+
+      def initialize
+        @call_count = 0
+      end
+
+      def chat(messages, model:)
+        @call_count += 1
+        Legion::Extensions::Llm::Canonical::Response.build(text: messages.first.content, model: model)
+      end
+    end.new
+    strict_key = instance_key(family: 'vllm', instance: 'strict-nil')
+    claim_and_activate(key: strict_key, callable: strict_callable, coordinator: probe_coordinator(strict_key),
+                       model: 'gemma4', supported: %i[chat])
+    base = envelope.merge(
+      provider_instance: strict_key.instance_id, params: { messages: envelope[:params][:messages], response_format: nil },
+      offering_id: registry.snapshot.lanes_for(instance_key: strict_key).first.lane_id
+    )
+
+    [nil, 3, 4].each do |version|
+      request = version.nil? ? base : base.merge(protocol_version: version)
+
+      expect { described_class.call(envelope: request, registry: registry) }.not_to raise_error
+    end
+
+    expect(strict_callable.call_count).to eq(3)
+  end
+
+  it 'rejects signed v4 requests downgraded by the received envelope before provider invocation' do
+    allow(Legion::Extensions::Llm::Fleet::Settings).to receive(:value)
+      .with(:fleet, :auth, :require_signed_token, default: true).and_return(true)
+    allow(Legion::Crypt).to receive(:cluster_secret).and_return('lex55-fixture-secret-0123456789abcd')
+    signed = envelope.merge(protocol_version: 4)
+    token = Legion::Crypt::JWT.issue(
+      signed.merge(aud: 'lex-llm-fleet-worker', nbf: Time.now.to_i - 1),
+      signing_key: 'lex55-fixture-secret-0123456789abcd', issuer: 'legion-llm', ttl: 60
+    )
+
+    [3, nil].each do |version|
+      described_class.reset_idempotency_cache!
+      Legion::Extensions::Llm::Fleet::TokenValidator.reset_replay_cache!
+      downgraded = signed.merge(protocol_version: version, signed_token: token)
+
+      expect do
+        described_class.call(envelope: downgraded, registry: registry)
+      end.to raise_error(described_class::PolicyError, /protocol_version claim mismatch/)
+    end
+
+    expect(callable.dispatched).to be_empty
+  end
+
+  it 'executes a genuinely legacy signed v3 claim without a protocol version' do
+    allow(Legion::Extensions::Llm::Fleet::Settings).to receive(:value)
+      .with(:fleet, :auth, :require_signed_token, default: true).and_return(true)
+    allow(Legion::Crypt).to receive(:cluster_secret).and_return('lex55-fixture-secret-0123456789abcd')
+    legacy = envelope.except(:protocol_version)
+    token = Legion::Crypt::JWT.issue(
+      legacy.merge(aud: 'lex-llm-fleet-worker', nbf: Time.now.to_i - 1),
+      signing_key: 'lex55-fixture-secret-0123456789abcd', issuer: 'legion-llm', ttl: 60
+    )
+
+    response = described_class.call(envelope: legacy.merge(signed_token: token), registry: registry)
+
+    expect(response.text).to eq('gemma4:hello')
+    expect(callable.dispatched).not_to be_empty
+  end
+
+  it 'authenticates before rejecting malformed v4 executable controls' do
+    allow(Legion::Extensions::Llm::Fleet::Settings).to receive(:value)
+      .with(:fleet, :auth, :require_signed_token, default: true).and_return(true)
+    allow(Legion::Extensions::Llm::Fleet::TokenValidator).to receive(:validate!)
+      .and_raise(Legion::Extensions::Llm::Fleet::TokenError, 'bad signature')
+
+    malformed = envelope.merge(protocol_version: 4, params: { unknown_control: true })
+
+    expect do
+      described_class.call(envelope: malformed, registry: registry)
+    end.to raise_error(described_class::PolicyError, /bad signature/)
+    expect(Legion::Extensions::Llm::Fleet::TokenValidator).to have_received(:validate!)
+    expect(callable.dispatched).to be_empty
   end
 
   it 'requires registry — the provider-object topology is deleted (W1)' do

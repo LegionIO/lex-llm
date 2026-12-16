@@ -5,6 +5,7 @@ require_relative 'canonical/thinking'
 require_relative 'canonical/thinking_config'
 require_relative 'canonical/usage'
 require_relative 'canonical/params'
+require_relative 'canonical/response_format'
 require_relative 'canonical/content_block'
 require_relative 'canonical/tool_definition'
 require_relative 'canonical/tool_schema'
@@ -32,13 +33,13 @@ module Legion
         TYPES = %i[
           Message ContentBlock ToolCall ToolDefinition ToolSchema
           Params Thinking Thinking::Config
-          Request Response Chunk Usage
+          Request Response Chunk Usage ResponseFormat
         ].freeze
 
         class << self
           # List all canonical type classes.
           def types
-            TYPES.map { |name| name.to_s.split('::').reduce(self) { |mod, part| mod.const_get(part) } }
+            TYPES.map { |name| name.to_s.split('::').reduce(self) { |mod, part| mod.const_get(part, false) } }
           end
 
           # Check if a given constant name is a registered canonical type.

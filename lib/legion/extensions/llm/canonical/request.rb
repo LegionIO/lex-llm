@@ -2,7 +2,6 @@
 
 require 'securerandom'
 
-# rubocop:disable-next Metrics/ParameterLists -- factory methods have many params
 module Legion
   module Extensions
     module Llm
@@ -12,13 +11,13 @@ module Legion
         Request = ::Data.define(
           :id, :messages, :system, :tools, :tool_choice,
           :params, :thinking, :stream,
-          :conversation_id, :caller, :routing, :metadata
+          :conversation_id, :caller, :routing, :metadata, :response_format
         ) do
           # Build from keyword args (primary constructor).
-          def self.build(
+          def self.build( # rubocop:disable Metrics/ParameterLists
             id: nil, messages: nil, system: nil, tools: nil, tool_choice: nil,
             params: nil, thinking: nil, stream: false,
-            conversation_id: nil, caller: nil, routing: nil, metadata: {}
+            conversation_id: nil, caller: nil, routing: nil, metadata: {}, response_format: nil
           )
             new(
               id: id || "req_#{SecureRandom.hex(12)}",
@@ -32,7 +31,7 @@ module Legion
               conversation_id: conversation_id,
               caller: caller,
               routing: routing || {},
-              metadata: Strict.metadata!(metadata, self::BUILD_SITE)
+              metadata: Strict.metadata!(metadata, self::BUILD_SITE), response_format:
             )
           end
 
@@ -102,7 +101,7 @@ module Legion
               conversation_id: conversation_id,
               caller: caller,
               routing: routing,
-              metadata: metadata
+              metadata: metadata, response_format: response_format&.to_h
             }.compact
           end
 
@@ -115,10 +114,14 @@ module Legion
             to_h.to_json(*)
           end
 
+          def with(**changes)
+            self.class.new(**to_h, **changes)
+          end
+
           # H1: the single strict constructor — .new runs the same member
           # contract as the factories; the factories fill their defaults and
           # delegate here.
-          Strict.install_strict_new!(self) do |values, site|
+          Strict.install_strict_new!(self, legacy_members: %i[id messages system tools tool_choice params thinking stream conversation_id caller routing metadata].freeze) do |values, site|
             values[:messages] = normalize_messages!(values[:messages], site)
             # The system string contract: a String (or absent) is the only
             # canonical shape. Client dialects converge multi-part system
@@ -130,6 +133,8 @@ module Legion
             values[:params] = normalize_params!(values[:params], site)
             values[:thinking] = normalize_thinking!(values[:thinking], site)
             values[:metadata] = Strict.metadata!(values[:metadata], site)
+            format = values[:response_format]
+            values[:response_format] = format.is_a?(ResponseFormat) || format.nil? ? format : ResponseFormat.from_hash(format)
             values
           end
         end

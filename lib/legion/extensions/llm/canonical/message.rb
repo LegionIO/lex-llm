@@ -2,7 +2,6 @@
 
 require 'securerandom'
 
-# rubocop:disable-next Metrics/ParameterLists -- factory methods have many params
 module Legion
   module Extensions
     module Llm
@@ -20,7 +19,7 @@ module Legion
           :conversation_id, :task_id, :cache_control, :metadata
         ) do
           # Build from keyword args (primary constructor).
-          def self.build(
+          def self.build( # rubocop:disable Metrics/ParameterLists
             id: nil, parent_id: nil, role: :user, content: nil, tool_calls: nil,
             tool_call_id: nil, name: nil, status: :created, version: 1,
             timestamp: nil, seq: nil, provider: nil, model: nil,

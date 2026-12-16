@@ -18,7 +18,7 @@ Base provider framework for all LegionIO LLM provider extensions.
 | Model offerings (routing) | [Model Offerings](#model-offerings) |
 | In-memory offering registry | [Offering Registry](#offering-registry) |
 | Fleet lanes & work routing | [Fleet Lanes](#fleet-lanes) |
-| Fleet protocol v2 | [Fleet Protocol](#fleet-protocol) |
+| Fleet protocol v3 and opt-in v4 | [Fleet Protocol](#fleet-protocol) |
 | Registry events | [Registry Events](#registry-events) |
 | Provider contract | [Provider Extension Contract](#provider-extension-contract) |
 | Streaming & accumulator | [Streaming](#streaming) |
@@ -80,6 +80,72 @@ final canonical `done`. Missing or unknown reasons remain absent.
 capabilities, context/input/output bounds, modality, pins, hint disposition, routing
 seed and attempt limit. It validates supplied facts without reading settings or
 Inventory. `legion-llm` constructs it before its sole Router chooses a Selection.
+
+### Additive response formats
+
+`Canonical::ResponseFormat` is the immutable owner for new typed calls:
+
+```ruby
+format = Legion::Extensions::Llm::Canonical::ResponseFormat.build(
+  type: :json_schema,
+  schema: { type: 'object', properties: { answer: { type: 'string' } } },
+  name: 'response',
+  strict: true
+)
+```
+
+Modes are `:text`, `:json_object`, and `:json_schema`. Schema values are copied
+and frozen without renaming properties or discarding constraints. Invalid JSON
+values, duplicate key spellings, cycles, and unknown top-level controls reject.
+Canonical contract version remains `1.0.0`; old positional constructors,
+`Params.response_format`, and public provider `schema:` inputs remain supported.
+An ordinary `Request.build(params: ...)` does not relocate legacy controls.
+
+A concrete implementation must declare `canonical_response_format.v1` before
+receiving `response_format:`. Undeclared implementations retain their original
+renderer keyword set and reject typed requests before I/O. Opted-in adapters
+normalize legacy inputs once using their declared historical precedence, then
+invoke the typed renderer with clean sampling Params. Backend schema/JSON-mode
+support is separate from the implementation declaration.
+
+New-profile results carry explicit `refusal` and `refusal_delta` values. Baseline
+callers receive visible refusal text and a non-success terminal, not an unknown
+chunk type or empty success. Ordinary text is never inferred to be a refusal.
+Caller profiles are request-local.
+
+### Released-consumer compatibility gate
+
+The matrix pins core `0.16.40`, baseline shared `0.8.12`, vLLM `0.4.9`,
+Anthropic `0.3.9`, and Bedrock `0.5.10` with checksum-bearing fixture lockfiles.
+It compares baseline, candidate, and rollback processes, including synchronous
+and streamed request payloads, Anthropic/Bedrock renderer payloads, actual old
+Executor output, signed v3 responder execution/replies, and old
+transport-responder rejection of v4. Candidate and rollback also exercise
+explicit, empty, terminal-only, and incomplete refusals through an opted-in
+shared provider and the released Executor, checking callback text and terminals.
+Each run discards prior payload evidence before launching its fixture process.
+It uses captured HTTP/transport, not live inference or a broker.
+
+The rollback profile intentionally has the same dependency graph as candidate:
+released core/providers with the new shared gem retained. It verifies that
+rollback end state, not an upgrade-to-rollback deployment transition or persisted
+state migration; the duplicate process is not independent transition evidence.
+
+```sh
+export LEX_LLM_COMPAT_CANDIDATE_PATH="$PWD"
+export BUNDLE_PATH="$PWD/vendor/compat"
+export BUNDLE_FROZEN=true
+BUNDLE_GEMFILE=gemfiles/compat/released.gemfile bundle install
+BUNDLE_GEMFILE=gemfiles/compat/candidate.gemfile bundle install
+BUNDLE_GEMFILE=gemfiles/compat/rollback.gemfile bundle install
+BUNDLE_GEMFILE=gemfiles/compat/candidate.gemfile bundle exec ruby spec/compatibility/run.rb
+```
+
+Evidence is written under `tmp/compatibility` (override with
+`LEX_LLM_COMPAT_OUTPUT`). The additional required OpenAI `0.6.7` fixture is
+currently unavailable from RubyGems; this is a failing release gate, not a skip
+or permission to replace it with another version. Full RSpec/lint remain
+separate gates.
 
 ## Namespace
 
@@ -163,11 +229,11 @@ end
 | `Streaming` | `lib/.../streaming.rb` | Streaming framework: Faraday middleware, chunk parsing, retry on status 500, thinking extraction, error handling. Handles both Net::HTTP and Typhoeus adapters. |
 | `StreamAccumulator` | `lib/.../stream_accumulator.rb` | Accumulates streaming deltas into complete messages; assembles partial tool-call arguments, separates thinking from content, builds tool call arrays. |
 
-### Fleet (Protocol v2)
+### Fleet (baseline v3, explicit v4)
 | Class | File | Purpose |
 |-------|------|---------|
-| `Fleet::Protocol` | `lib/.../fleet/protocol.rb` | Protocol v2 constants, field names, and versioning. |
-| `Fleet::EnvelopeValidation` | `lib/.../fleet/envelope_validation.rb` | Validates v2 envelopes; rejects legacy fields. |
+| `Fleet::Protocol` | `lib/.../fleet/protocol.rb` | Baseline v3 and explicit v4 constants, argument projection, and admission. |
+| `Fleet::EnvelopeValidation` | `lib/.../fleet/envelope_validation.rb` | Validates supported envelopes; rejects legacy fields. |
 | `Fleet::TokenValidator` | `lib/.../fleet/token_validator.rb` | Validates JWT replay tokens with issuer verification and hash-based claims. |
 | `Fleet::TokenError` | `lib/.../fleet/token_error.rb` | Token validation error types. |
 | `Fleet::Settings` | `lib/.../fleet/settings.rb` | Default fleet settings builder (consumer, auth, endpoint). |
@@ -175,9 +241,9 @@ end
 | `Fleet::WorkerExecution` | `lib/.../fleet/worker_execution.rb` | Worker-side execution: binds to lanes, pulls/consumes messages, manages backpressure. |
 | `Fleet::DefaultExchangeReply` | `lib/.../fleet/default_exchange_reply.rb` | Publishes replies via AMQP default exchange with publisher confirms. |
 | `Fleet::PublishSafety` | `lib/.../fleet/publish_safety.rb` | Guards against infinite requeues on publish failure. |
-| `Transport::Messages::FleetRequest` | `lib/.../transport/messages/fleet_request.rb` | Encrypted fleet request envelope (v2). |
-| `Transport::Messages::FleetResponse` | `lib/.../transport/messages/fleet_response.rb` | Encrypted fleet response envelope (v2). |
-| `Transport::Messages::FleetError` | `lib/.../transport/messages/fleet_error.rb` | Encrypted fleet error envelope (v2). |
+| `Transport::Messages::FleetRequest` | `lib/.../transport/messages/fleet_request.rb` | Encrypted fleet request envelope retaining its supplied version. |
+| `Transport::Messages::FleetResponse` | `lib/.../transport/messages/fleet_response.rb` | Encrypted response envelope matching the admitted request version. |
+| `Transport::Messages::FleetError` | `lib/.../transport/messages/fleet_error.rb` | Encrypted typed error envelope matching the admitted request version. |
 | `Transport::Exchanges::Fleet` | `lib/.../transport/exchanges/fleet.rb` | Fleet exchange declarations. |
 | `Transport::Exchanges::LlmRegistry` | `lib/.../transport/exchanges/llm_registry.rb` | Registry exchange for offering availability events. |
 | `Transport::FleetLane` | `lib/.../transport/fleet_lane.rb` | Fleet lane declaration and binding. |
@@ -329,7 +395,7 @@ Any eligible worker can bind to the same lane: local MacBooks, GPU servers, vLLM
 
 ## Fleet Protocol
 
-Fleet communication uses protocol v2 envelopes with strict validation:
+Fleet communication defaults to protocol v3, with explicit v4 admission for new features:
 
 - `FleetRequest`: encrypted request envelope with `operation`, `request_id`, `correlation_id`, `idempotency_key`, `message_context`, and signed JWT replay token
 - `FleetResponse`: encrypted response envelope with provider output
@@ -338,6 +404,20 @@ Fleet communication uses protocol v2 envelopes with strict validation:
 When `fleet.compliance.encrypt_fleet` is true (default), all envelopes are encrypted via `Legion::Crypt`. JWT replay tokens validate the `issuer` claim and use hash-based claim validation (no raw PHI in base64 payloads).
 
 `Fleet::ProviderResponder` handles the responder side: token validation, idempotency, provider dispatch, response publishing. `Fleet::WorkerExecution` handles the worker side: lane binding, message consumption, backpressure.
+
+`Fleet::Protocol::VERSION` remains `3`; upgrading the shared gem does not switch
+old producers to v4. Feature producers call `serialize_arguments` before signing
+the exact wire argument map. V4 workers authenticate received values before
+rehydrating typed controls, and reject unknown executable controls or required
+features. Replies retain the admitted version; there is no v4-to-v3 downgrade.
+An old responder rejects a misdelivered v4 request before execution but may not
+produce a v4 error reply.
+
+These codecs do not establish remote v4 availability. Negotiated isolated worker
+endpoints and authenticated endpoint import are tracked separately in
+[issue #56](https://github.com/LegionIO/lex-llm/issues/56). Do not publish v4
+support or send new-feature requests to shared legacy queues based solely on
+these local contracts.
 
 Default fleet settings via `Legion::Extensions::Llm.default_settings` -- fleet and endpoint modes are disabled by default:
 

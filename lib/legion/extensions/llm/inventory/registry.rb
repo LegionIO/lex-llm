@@ -10,6 +10,7 @@ require 'legion/extensions/llm/inventory/probe_token'
 require 'legion/extensions/llm/inventory/records'
 require 'legion/extensions/llm/inventory/snapshot'
 require 'legion/extensions/llm/taxonomies'
+require 'legion/extensions/llm/provider_contract'
 
 module Legion
   module Extensions
@@ -453,13 +454,14 @@ module Legion
               )
             end
 
-            # --- Record derivation (pure; no I/O or application callbacks) ----
+            # --- Record derivation (declaration capture occurs outside the lock) ---
 
             def prepare_records(instance_key, drafts)
               scope = @scopes[instance_key]
               return nil if scope.nil?
 
-              [scope.callable_handle, build_records(instance_key, scope.callable_handle, drafts)]
+              features = Legion::Extensions::Llm::ProviderContract.execution_features(callable: scope.callable)
+              [scope.callable_handle, build_records(instance_key, scope.callable_handle, drafts, features)]
             end
 
             def prepared_matches?(prepared, scope)
@@ -478,7 +480,7 @@ module Legion
             # A duplicate (operation, model) published under a conflicting
             # tier, or a second draft claiming an already-published 5 tuple,
             # raises — never a silent merge (D1).
-            def build_records(instance_key, handle, drafts)
+            def build_records(instance_key, handle, drafts, features)
               lanes = {}
               native_keys = {}
               op_model_tiers = {}
@@ -499,25 +501,22 @@ module Legion
                 draft.operation_evidence.each_value
                      .select(&:supported?)
                      .group_by { |evidence| Taxonomies.lane_type_for(operation: evidence.operation) }
-                     .each do |type, evidences|
+                     .each_value do |evidences|
                   representative = evidences.min_by { |evidence| Taxonomies::OPERATIONS.index(evidence.operation) }
-                  lane_id = Identity.compose_lane_id(
-                    tier: draft.tier, provider_family: instance_key.provider_family,
-                    instance_id: instance_key.instance_id, type: type, model: draft.model
-                  )
-                  raise Errors::ValidationError, 'duplicate lane_id' if lanes.key?(lane_id)
+                  lane = build_lane_record(instance_key, handle, draft, representative.operation, features)
+                  raise Errors::ValidationError, 'duplicate lane_id' if lanes.key?(lane.lane_id)
 
-                  lanes[lane_id] = build_lane_record(instance_key, handle, draft, type, representative.operation)
+                  lanes[lane.lane_id] = lane
                 end
               end
               lanes.freeze
             end
 
-            def build_lane_record(instance_key, handle, draft, type, operation)
+            def build_lane_record(instance_key, handle, draft, operation, features)
               LaneRecord.new(
                 lane_id: Identity.compose_lane_id(
                   tier: draft.tier, provider_family: instance_key.provider_family,
-                  instance_id: instance_key.instance_id, type: type, model: draft.model
+                  instance_id: instance_key.instance_id, type: Taxonomies.lane_type_for(operation: operation), model: draft.model
                 ),
                 instance_key: instance_key,
                 provider_family: instance_key.provider_family, instance_id: instance_key.instance_id,
@@ -526,7 +525,7 @@ module Legion
                 max_output_evidence: draft.max_output_evidence,
                 embedding_dimensions_evidence: draft.embedding_dimensions_evidence,
                 model_revision_evidence: draft.model_revision_evidence, tokenizer_evidence: draft.tokenizer_evidence,
-                quota_domain: draft.quota_domains[operation], metadata: draft.metadata,
+                quota_domain: draft.quota_domains[operation], metadata: draft.metadata.merge(execution_features: features),
                 callable_handle: handle, publication_source: draft.publication_source,
                 weight_inputs: draft.weight_inputs, base_weight: draft.base_weight
               )

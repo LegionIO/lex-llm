@@ -22,9 +22,9 @@ module Legion
 
           module_function
 
-          # The envelope is a plain (already symbolized) Hash — the single
-          # wire-normalization entry (FleetEnvelope) happens before this
-          # boundary.
+          # The envelope is the raw wire Hash (or an equivalently keyed Hash);
+          # FleetEnvelope is the single wire-normalization entry, but claims
+          # are verified against received values before adaptation.
           def validate!(token:, envelope:, record_replay: true)
             raise TokenError, 'fleet token is required' if token.to_s.empty?
 
@@ -85,19 +85,32 @@ module Legion
 
           def validate_envelope_claims!(claims, envelope)
             SCALAR_CLAIMS.each do |key|
-              expected = canonical_value(envelope[key])
+              expected = canonical_value(wire_value(envelope, key))
               actual = canonical_value(claims[key])
               raise TokenError, "fleet token #{key} claim mismatch" unless actual == expected
             end
 
+            validate_protocol_version_claim!(claims, envelope)
             HASHABLE_CLAIMS.each do |key|
               hash_key = :"#{key}_hash"
-              expected_hash = content_hash(envelope[key])
+              expected_hash = content_hash(wire_value(envelope, key))
               actual_hash = claims[hash_key] || content_hash(claims[key])
               raise TokenError, "fleet token #{key} hash mismatch" unless actual_hash == expected_hash
             end
 
             validate_exact_execution_claims!(claims, envelope)
+          end
+
+          # v3 claim sets are intentionally unchanged. v4 adds only the
+          # authenticated protocol profile; the existing params hash covers all
+          # feature controls and their exact wire values.
+          def validate_protocol_version_claim!(claims, envelope)
+            expected = wire_value(envelope, :protocol_version)
+            actual = claims[:protocol_version]
+            return unless expected == Protocol::RESPONSE_FORMAT_VERSION || actual == Protocol::RESPONSE_FORMAT_VERSION
+            return if actual == expected
+
+            raise TokenError, 'fleet token protocol_version claim mismatch'
           end
 
           # S3: every request is exact (06 P2), so both exact scalar claims are
@@ -106,7 +119,7 @@ module Legion
           def validate_exact_execution_claims!(claims, envelope)
             Protocol::EXACT_SIGNED_SCALAR_CLAIMS.each do |key|
               raise TokenError, "fleet token missing signed #{key}" if claims[key].to_s.empty?
-              raise TokenError, "fleet token #{key} claim mismatch" unless canonical_value(claims[key]) == canonical_value(envelope[key])
+              raise TokenError, "fleet token #{key} claim mismatch" unless canonical_value(claims[key]) == canonical_value(wire_value(envelope, key))
             end
           end
 
@@ -217,6 +230,13 @@ module Legion
             return ::Legion::Crypt::JWT if defined?(::Legion::Crypt::JWT) && ::Legion::Crypt::JWT.respond_to?(:verify)
 
             raise TokenError, 'Legion::Crypt::JWT.verify unavailable'
+          end
+
+          def wire_value(envelope, key)
+            return nil unless envelope.is_a?(Hash)
+            return envelope[key] if envelope.key?(key)
+
+            envelope[key.to_s]
           end
 
           def canonical_value(value)
