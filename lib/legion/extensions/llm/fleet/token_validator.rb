@@ -106,8 +106,9 @@ module Legion
           # feature controls and their exact wire values.
           def validate_protocol_version_claim!(claims, envelope)
             expected = wire_value(envelope, :protocol_version)
-            return unless expected == Protocol::RESPONSE_FORMAT_VERSION
-            return if claims[:protocol_version] == expected
+            actual = claims[:protocol_version]
+            return unless expected == Protocol::RESPONSE_FORMAT_VERSION || actual == Protocol::RESPONSE_FORMAT_VERSION
+            return if actual == expected
 
             raise TokenError, 'fleet token protocol_version claim mismatch'
           end

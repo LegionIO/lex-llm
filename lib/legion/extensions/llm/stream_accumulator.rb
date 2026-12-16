@@ -126,12 +126,18 @@ module Legion
 
         def add_refusal_delta(chunk)
           if chunk.metadata[:snapshot] == true
-            previous = @refusal || @content
-            @refusal = chunk.delta.dup
-            delta = chunk.delta.start_with?(previous) ? chunk.delta[previous.length..] : ''
+            snapshot = chunk.delta.to_s
+            baseline = @refusal.to_s
+            @refusal = snapshot.dup
+            delta = if snapshot.start_with?(baseline)
+                      snapshot[baseline.length..].to_s
+                    else
+                      snapshot
+                    end
             return [] if delta.empty?
 
-            return [Canonical::Chunk.new(**chunk.to_h, delta:)]
+            metadata = chunk.metadata.merge(refusal_snapshot: snapshot)
+            return [Canonical::Chunk.new(**chunk.to_h, delta:, metadata:)]
           end
           @refusal ||= +''
           @refusal << chunk.delta

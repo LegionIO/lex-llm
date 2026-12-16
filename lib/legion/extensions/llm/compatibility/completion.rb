@@ -30,7 +30,7 @@ module Legion
             profile = explicit_input ? :response_format : :baseline
             legacy_format = sampling&.response_format
             if explicit
-              [legacy_format && legacy(value: legacy_format), schema && legacy_schema(value: schema)].compact.each do |value|
+              [(legacy(value: legacy_format) unless legacy_format.nil?), (legacy_schema(value: schema) if schema)].compact.each do |value|
                 raise Errors::InvalidResponseFormat.new(constraint: :conflicting_controls) unless value == explicit
               end
               format = explicit
@@ -103,7 +103,7 @@ module Legion
             end
           end
 
-          def project_response(response:, profile:, **)
+          def project_response(response:, profile:, projection_state: nil, **)
             return response if profile == :response_format
             raise Errors::InvalidResponseFormat.new(constraint: :result_profile) unless profile == :baseline
             return response if response.refusal.nil? && response.tool_calls.none?(&:execution_id)
@@ -112,7 +112,16 @@ module Legion
             metadata = response.metadata.dup
             metadata[:refusal] = { text: refusal, stop_reason: response.stop_reason } unless refusal.nil?
             text = response.text
-            text = [text, refusal].reject { |part| part.nil? || part.empty? }.uniq.join("\n") unless refusal.nil?
+            unless refusal.nil?
+              text = projection_state[:content] if projection_state
+              text = if refusal.start_with?(text)
+                       refusal
+                     elsif text.start_with?(refusal)
+                       text
+                     else
+                       [text, refusal].join("\n")
+                     end
+            end
             calls = response.tool_calls.map do |call|
               next call unless call.execution_id
 
@@ -122,18 +131,34 @@ module Legion
                                                      stop_reason: response.stop_reason == :refusal ? :error : response.stop_reason)
           end
 
-          def project_chunk(chunk:, profile:, **)
-            return chunk if profile == :response_format
-            raise Errors::InvalidResponseFormat.new(constraint: :result_profile) unless profile == :baseline
+          def project_chunk(chunk:, profile:, projection_state: nil, **)
+            metadata = chunk.metadata
+            if profile == :response_format
+              return chunk unless metadata.key?(:refusal_snapshot)
+
+              return Canonical::Chunk.new(**chunk.to_h, metadata: metadata.except(:refusal_snapshot))
+            end
 
             values = chunk.to_h
-            if chunk.refusal_delta?
-              values[:type] = :text_delta
-              values[:metadata] = chunk.metadata.merge(refusal: true)
+            refusal_delta = chunk.refusal_delta?
+            if refusal_delta || chunk.text_delta?
+              delta = project_baseline_delta(
+                delta: chunk.delta.to_s,
+                channel: refusal_delta ? :refusal : :content,
+                state: projection_state,
+                snapshot: refusal_delta ? metadata[:refusal_snapshot] : nil
+              )
+              return nil if delta.empty?
+
+              values[:delta] = delta
+              if refusal_delta
+                values[:type] = :text_delta
+                values[:metadata] = metadata.merge(refusal: true).except(:refusal_snapshot)
+              end
             end
             if chunk.stop_reason == :refusal
               values[:stop_reason] = :error
-              values[:metadata] = values.fetch(:metadata, {}).merge(refusal: true)
+              values[:metadata] = { **values[:metadata], refusal: true }
             end
             call = chunk.tool_call
             if call.is_a?(Canonical::ToolCall) && call.execution_id
@@ -142,10 +167,24 @@ module Legion
               execution_id = call[:execution_id] || call['execution_id']
               metadata = call[:metadata] || call['metadata'] || {}
               values[:tool_call] = call.except(:execution_id, 'execution_id', :metadata, 'metadata').merge(
-                metadata: metadata.except(:execution_id, 'execution_id').merge(execution_id: execution_id)
+                metadata: metadata.except(:execution_id, 'execution_id').merge(execution_id:)
               )
             end
             Canonical::Chunk.from_hash(values)
+          end
+
+          def project_baseline_delta(delta:, channel:, state:, snapshot: nil, **)
+            return delta if state.nil?
+
+            previous = state[channel]
+            current = snapshot.nil? ? previous + delta : snapshot
+            other = state[channel == :content ? :refusal : :content]
+            state[channel] = current
+            return delta if other.empty?
+            return current[[other.length, previous.length].max..].to_s if current.start_with?(other)
+            return '' if other.start_with?(current)
+
+            delta
           end
         end
       end

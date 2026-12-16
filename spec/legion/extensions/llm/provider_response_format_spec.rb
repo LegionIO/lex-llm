@@ -19,7 +19,7 @@ RSpec.describe Legion::Extensions::Llm::Provider do
     provider_class.new(llm.config)
   end
 
-  def transport_for(provider, content: 'answer', refusal: nil, finish: 'stop')
+  def transport_for(provider, content: 'answer', refusal: nil, finish: 'stop', stream_events: nil)
     payloads = []
     connection = Object.new
     connection.define_singleton_method(:post) do |_url, payload, &block|
@@ -28,7 +28,7 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       block&.call(request)
       if payload[:stream]
         env = Struct.new(:status).new(200)
-        events = [
+        events = stream_events || [
           { choices: [{ delta: { content:, refusal: }.compact }] },
           { choices: [{ delta: {}, finish_reason: finish }] }
         ]
@@ -71,6 +71,47 @@ RSpec.describe Legion::Extensions::Llm::Provider do
     expect(payloads.first).not_to have_key(:schema)
   end
 
+  %i[chat stream_chat].each do |operation|
+    %i[text json_object json_schema].each do |type|
+      it "treats schema false like nil with typed #{type} in public #{operation}" do
+        payloads = transport_for(provider)
+        format = canonical::ResponseFormat.build(type:, **(type == :json_schema ? { schema: {} } : {}))
+        responses = [nil, false].map do |schema|
+          if operation == :stream_chat
+            chunks = []
+            result = provider.stream_chat(messages, model: 'native', schema:, response_format: format) { |chunk| chunks << chunk }
+            expect(chunks.select(&:text_delta?).map(&:delta).join).to eq('answer')
+            expect(chunks.select(&:done?).map(&:stop_reason)).to eq([:end_turn])
+            result
+          else
+            provider.chat(messages, model: 'native', schema:, response_format: format)
+          end
+        end
+        expect(responses.map(&:text)).to eq(%w[answer answer])
+        expect(payloads.size).to eq(2)
+        expect(payloads.last).to eq(payloads.first)
+        expect(payloads.first.fetch(:response_format).fetch(:type)).to eq(type.to_s)
+      end
+    end
+
+    it "rejects a malformed winning legacy control before #{operation} transport" do
+      payloads = transport_for(provider)
+      params = canonical::Params.build(response_format: 'unknown')
+      expect do
+        provider.public_send(operation, messages, model: 'native', params:, schema: {}) { |_chunk| nil }
+      end.to raise_error(llm::Errors::InvalidResponseFormat)
+      expect(payloads).to be_empty
+    end
+
+    it "preserves params-first precedence over an ignored malformed schema in #{operation}" do
+      payloads = transport_for(provider)
+      params = canonical::Params.build(response_format: 'json_object')
+      response = provider.public_send(operation, messages, model: 'native', params:, schema: Object.new) { |_chunk| nil }
+      expect(response.text).to eq('answer')
+      expect(payloads.first.fetch(:response_format)).to eq(type: 'json_object')
+    end
+  end
+
   it 'validates exact native mode and whole-string names before any transport call' do
     payloads = transport_for(provider)
     invalid_name = canonical::ResponseFormat.build(type: :json_schema, schema: {}, name: "valid\ninvalid")
@@ -110,6 +151,82 @@ RSpec.describe Legion::Extensions::Llm::Provider do
     expect(chunks.last.stop_reason).to eq(:error)
     expect(chunks.none?(&:refusal_delta?)).to be(true)
     expect([response.text, response.stop_reason]).to eq(['declined', :error])
+  end
+
+  it 'deduplicates simultaneous and split mirrored refusal deltas in baseline streams' do
+    mirrored = [
+      { choices: [{ delta: { content: 'declined', refusal: 'declined' } }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }] }
+    ]
+    transport_for(provider, stream_events: mirrored)
+    chunks = []
+    response = provider.stream_chat(messages, model: 'native') { |chunk| chunks << chunk }
+    expect(chunks.select(&:text_delta?).map(&:delta).join).to eq('declined')
+    expect(chunks.none?(&:refusal_delta?)).to be(true)
+    expect(chunks.count(&:done?)).to eq(1)
+    expect(response.text).to eq('declined')
+
+    split = [
+      { choices: [{ delta: { content: 'de', refusal: 'de' } }] },
+      { choices: [{ delta: { content: 'clined', refusal: 'clined' } }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }] }
+    ]
+    transport_for(provider, stream_events: split)
+    chunks = []
+    response = provider.stream_chat(messages, model: 'native') { |chunk| chunks << chunk }
+    expect(chunks.select(&:text_delta?).map(&:delta).join).to eq('declined')
+    expect(chunks.count(&:done?)).to eq(1)
+    expect(response.text).to eq('declined')
+  end
+
+  it 'deduplicates mirrored refusal text when content waits in the preamble buffer' do
+    events = [
+      { choices: [{ delta: { content: 'I need', refusal: 'I need' } }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }] }
+    ]
+    transport_for(provider, stream_events: events)
+    chunks = []
+    response = provider.stream_chat(messages, model: 'native') { |chunk| chunks << chunk }
+    expect(chunks.select(&:text_delta?).map(&:delta).join).to eq('I need')
+    expect(chunks.count(&:done?)).to eq(1)
+    expect(response.text).to eq('I need')
+  end
+
+  it 'retains modern refusal channels even when refusal text equals content' do
+    format = canonical::ResponseFormat.build(type: :text)
+    [
+      { content: 'declined', refusal: 'declined' },
+      {
+        stream_events: [
+          { choices: [{ delta: { content: 'declined' } }] },
+          { choices: [{ delta: {}, message: { refusal: 'declined' }, finish_reason: 'refusal' }] }
+        ]
+      }
+    ].each do |wire|
+      transport_for(provider, **wire)
+      chunks = []
+      response = provider.stream_chat(messages, model: 'native', response_format: format) { |chunk| chunks << chunk }
+      expect(chunks.select(&:text_delta?).map(&:delta).join).to eq('declined')
+      expect(chunks.select(&:refusal_delta?).map(&:delta).join).to eq('declined')
+      expect(chunks.count(&:done?)).to eq(1)
+      expect(chunks.last.stop_reason).to eq(:refusal)
+      expect([response.text, response.refusal, response.stop_reason]).to eq(['', 'declined', :refusal])
+    end
+  end
+
+  it 'emits a distinct authoritative terminal refusal after ordinary stream text' do
+    events = [
+      { choices: [{ delta: { content: 'Checking request.' } }] },
+      { choices: [{ delta: {}, message: { refusal: 'Request denied.' }, finish_reason: 'refusal' }] }
+    ]
+    transport_for(provider, stream_events: events, content: 'Checking request.', refusal: 'Request denied.', finish: 'refusal')
+    chunks = []
+    response = provider.stream_chat(messages, model: 'native') { |chunk| chunks << chunk }
+    expect(chunks.select(&:text_delta?).map(&:delta)).to eq(['Checking request.', 'Request denied.'])
+    expect(chunks.none?(&:refusal_delta?)).to be(true)
+    expect(chunks.count(&:done?)).to eq(1)
+    expect(chunks.last.stop_reason).to eq(:error)
+    expect([response.text, response.stop_reason]).to eq(["Checking request.\nRequest denied.", :error])
   end
 
   it 'does not share profiles between concurrent legacy and typed invocations' do

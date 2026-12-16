@@ -53,6 +53,8 @@ profiles.each do |profile, gemfile|
     next
   end
 
+  FileUtils.rm_f(File.join(output, "#{profile}.payloads.json"))
+
   Dir.mktmpdir("lex55-#{profile}-home-") do |home|
     settings = File.join(home, 'settings')
     FileUtils.mkdir_p(settings)
@@ -96,6 +98,33 @@ def normalized_old_executor(artifact)
   }
 end
 
+def valid_refusal_projection?(projections)
+  return false unless projections.is_a?(Hash)
+
+  expected = {
+    explicit: { text: 'declined', stop: :error },
+    empty: { text: '', stop: :error },
+    terminal: { text: 'declined', stop: :error },
+    limited: { text: 'declined', stop: :max_tokens }
+  }
+  expected.all? do |name, outcome|
+    projection = normalized_old_executor(old_executor: projections[name])
+    next false unless projection
+
+    results_match = %i[sync stream].all? do |mode|
+      result = projection.fetch(mode)
+      result[:text] == outcome[:text] && result.dig(:stop, :reason).to_s == outcome[:stop].to_s &&
+        result[:non_success] == true
+    end
+    chunks = projection.fetch(:stream_chunks)
+    text = chunks.select { |chunk| chunk[:type].to_s == 'text_delta' }.map { |chunk| chunk[:delta] }.join
+    terminals = chunks.select { |chunk| chunk[:type].to_s == 'done' }
+    results_match && text == outcome[:text] && terminals.size == 1 &&
+      terminals.first[:stop_reason].to_s == outcome[:stop].to_s &&
+      chunks.none? { |chunk| chunk[:type].to_s == 'refusal_delta' }
+  end
+end
+
 def signed_v3_execution(artifact)
   execution = artifact.dig(:protocol, :v3, :execution)
   return nil unless execution.is_a?(Hash)
@@ -134,6 +163,7 @@ families.each do |prefix|
     other_old = normalized_old_executor(other)
     failures << "#{profile}: old Executor sync/stream evidence is incomplete" unless other_old
     failures << "#{profile}: old Executor fields or ordinary stream chunks differ from baseline" if baseline_old && other_old && other_old != baseline_old
+    failures << "#{profile}: upgraded provider refusal projection is not readable by the released Executor" if prefix.empty? && !valid_refusal_projection?(other[:refusal_projection])
 
     other_execution = signed_v3_execution(other)
     failures << "#{profile}: signed v3 execution/reply evidence is incomplete" unless other_execution

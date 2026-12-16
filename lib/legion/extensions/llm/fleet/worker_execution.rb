@@ -225,14 +225,16 @@ module Legion
             end
           end
 
-          # Rehydrate message-operation controls at the same fleet boundary as
-          # messages. The canonical constructors own validation; providers see
-          # canonical values regardless of whether dispatch was local or remote.
-          # Other operation params retain their operation-specific wire contract.
+          # Strip transport controls for every operation after feature admission.
+          # Rehydrate message-operation controls at the same boundary as messages;
+          # other operation params retain their operation-specific wire contract.
           def rehydrate_wire_controls(params:, operation: nil, **)
             normalized = params.dup
             normalized.delete(:required_features)
             normalized.delete(:metadata)
+            normalized.delete(:response_format) if normalized[:response_format].nil?
+            return normalized unless operation.nil? || %i[chat stream_chat count_tokens].include?(operation)
+
             if normalized.key?(:response_format)
               value = normalized[:response_format]
               normalized[:response_format] =
@@ -251,7 +253,7 @@ module Legion
           end
 
           def dispatch_operation(callable, operation, model, params)
-            params = rehydrate_wire_controls(params:, operation:) if %i[chat stream_chat count_tokens].include?(operation)
+            params = rehydrate_wire_controls(params:, operation:)
 
             case operation
             when :chat

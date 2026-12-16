@@ -117,10 +117,14 @@ Caller profiles are request-local.
 
 The matrix pins core `0.16.40`, baseline shared `0.8.12`, vLLM `0.4.9`,
 Anthropic `0.3.9`, and Bedrock `0.5.10` with checksum-bearing fixture lockfiles.
-It compares baseline, candidate, and rollback processes, including provider
-payloads, actual old Executor output, signed v3 responder execution/replies,
-and old transport-responder rejection of v4. It uses captured HTTP/transport,
-not live inference or a broker.
+It compares baseline, candidate, and rollback processes, including synchronous
+and streamed request payloads, Anthropic/Bedrock renderer payloads, actual old
+Executor output, signed v3 responder execution/replies, and old
+transport-responder rejection of v4. Candidate and rollback also exercise
+explicit, empty, terminal-only, and incomplete refusals through an opted-in
+shared provider and the released Executor, checking callback text and terminals.
+Each run discards prior payload evidence before launching its fixture process.
+It uses captured HTTP/transport, not live inference or a broker.
 
 ```sh
 export LEX_LLM_COMPAT_CANDIDATE_PATH="$PWD"

@@ -7,6 +7,11 @@
 - Add explicit legacy-input/result profiles, concrete implementation feature declarations, and opt-in OpenAI-compatible typed formatting.
 - Preserve fleet v3 defaults and add authenticated v4 projection, typed rehydration, feature admission, and version-specific results. Remote endpoint negotiation remains a separate prerequisite.
 - Add released-consumer and rollback compatibility fixtures. Release remains blocked by the unavailable required OpenAI 0.6.7 artifact; the matrix does not substitute another version.
+- Compare streamed and Anthropic/Bedrock wire payloads in the released-consumer gate, exercise real upgraded-provider refusal projection through the released Executor, and reject stale evidence from incomplete fixture runs.
+
+### Fixed
+- Authenticate signed v4 requests even when their outer protocol version is downgraded or removed. Strip transport-only controls before every fleet operation and preserve absent response-format controls for strict legacy callables.
+- Treat legacy `schema: false` as absent beside typed response-format controls. Preserve distinct refusal snapshots and modern refusal events while preventing mirrored content/refusal deltas from duplicating baseline stream text.
 
 ## 0.8.12 - 2026-11-23
 

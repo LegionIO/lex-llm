@@ -18,7 +18,12 @@ module Legion
 
         def stream_response(connection, payload, additional_headers = {}, model: nil, response_profile: :baseline, response_format: nil, &block) # rubocop:disable Metrics/ParameterLists
           accumulator = StreamAccumulator.new(response_format:)
-          emit = proc { |chunk| block&.call(Compatibility::Completion.project_chunk(chunk:, profile: response_profile)) }
+          projection_state = { content: +'',
+                               refusal: +'' }
+          emit = proc do |chunk|
+            projected = Compatibility::Completion.project_chunk(chunk:, profile: response_profile, projection_state:)
+            block&.call(projected) if projected
+          end
 
           begin
             connection.post stream_url, payload do |req|
@@ -43,7 +48,7 @@ module Legion
           message = accumulator.to_response(model:)
           log.debug { "Stream completed: #{message.text}" }
           emit.call(Canonical::Chunk.done(request_id: nil, usage: message.usage, stop_reason: message.stop_reason))
-          Compatibility::Completion.project_response(response: message, profile: response_profile)
+          Compatibility::Completion.project_response(response: message, profile: response_profile, projection_state:)
         end
 
         def build_stream_callback(accumulator, block)

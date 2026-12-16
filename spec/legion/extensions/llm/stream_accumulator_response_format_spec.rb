@@ -38,6 +38,27 @@ RSpec.describe Legion::Extensions::Llm::StreamAccumulator do
     expect(accumulator.to_response.refusal).to eq('declined')
   end
 
+  it 'emits only the unseen suffix of an extended refusal snapshot' do
+    accumulator = llm::StreamAccumulator.new
+    accumulator.add(canonical::Chunk.refusal_delta(delta: 'decl', request_id: 'req'))
+    emitted = accumulator.add(
+      canonical::Chunk.refusal_delta(delta: 'declined', request_id: 'req', metadata: { snapshot: true })
+    )
+    expect(emitted.map(&:delta)).to eq(['ined'])
+    expect(accumulator.to_response.refusal).to eq('declined')
+  end
+
+  it 'emits a distinct authoritative refusal snapshot after ordinary answer content' do
+    accumulator = llm::StreamAccumulator.new
+    accumulator.add(canonical::Chunk.text_delta(delta: 'Checking request.', request_id: 'req'))
+    emitted = accumulator.add(
+      canonical::Chunk.refusal_delta(delta: 'Request denied.', request_id: 'req', metadata: { snapshot: true })
+    )
+    expect(emitted.map(&:delta)).to eq(['Request denied.'])
+    expect(accumulator.to_response.text).to eq('')
+    expect(accumulator.to_response.refusal).to eq('Request denied.')
+  end
+
   it 'preserves full and fragmented execution identities through accumulation' do
     accumulator = llm::StreamAccumulator.new
     call = canonical::ToolCall.build(name: 'lookup', id: 'call-1', execution_id: 'exec-1', arguments: { value: 1 })

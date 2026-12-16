@@ -257,6 +257,47 @@ def run_old_executor(response, stream_response:, stream_chunks:)
   }
 end
 
+def run_projected_refusal(content:, refusal:, finish:, **)
+  llm = Legion::Extensions::Llm
+  provider_class = Class.new(llm::Provider) do
+    include Legion::Extensions::Llm::Provider::OpenAICompatible
+
+    def api_base = 'http://fixture.invalid'
+    def response_format_capabilities(model:, **) = model == 'fixture-model' ? %i[json_mode structured_output] : []
+  end
+  provider_class.const_set(:EXECUTION_FEATURES, [llm::ProviderContract::RESPONSE_FORMAT_FEATURE].freeze)
+  provider = provider_class.new(llm.config)
+  body = {
+    'id' => 'compat-refusal',
+    'choices' => [{ 'message' => { 'content' => content, 'refusal' => refusal }.compact, 'finish_reason' => finish }]
+  }
+  events = [
+    { id: 'compat-refusal-stream', choices: [{ delta: { content:, refusal: }.compact, finish_reason: nil }] },
+    { id: 'compat-refusal-stream', choices: [{ delta: {}, finish_reason: finish }] }
+  ]
+  stream_body = events.map { |event| "data: #{Legion::JSON.generate(event)}\n\n" }.join
+  stream_body << "data: [DONE]\n\n"
+  provider.instance_variable_set(:@connection, CapturedTransport.new(body, stream_body:))
+
+  response = provider.complete([canonical_message], model: 'fixture-model', params:, schema: {})
+  chunks = []
+  stream_response = provider.complete([canonical_message], model: 'fixture-model', params:, schema: {}) do |chunk|
+    chunks << chunk
+  end
+  run_old_executor(response, stream_response:, stream_chunks: chunks)
+end
+
+def run_refusal_projection
+  return nil if SHARED_PROFILE == 'baseline' || OPENAI_PROFILE
+
+  {
+    explicit: run_projected_refusal(content: '', refusal: 'declined', finish: 'stop'),
+    empty: run_projected_refusal(content: '', refusal: '', finish: 'stop'),
+    terminal: run_projected_refusal(content: 'declined', refusal: nil, finish: 'refusal'),
+    limited: run_projected_refusal(content: '', refusal: 'declined', finish: 'length')
+  }
+end
+
 def run_feature_admission
   return { supported: false, reason: 'baseline shared release has no typed feature' } if SHARED_PROFILE == 'baseline'
 
@@ -371,6 +412,7 @@ result = {
   providers: {},
   typed: run_feature_admission,
   old_executor: nil,
+  refusal_projection: run_refusal_projection,
   old_responder: run_old_responder_rejection,
   protocol: run_protocol
 }
@@ -379,6 +421,7 @@ if OPENAI_PROFILE
   legacy = run_openai_legacy
   stream = run_openai_stream
   result[:legacy_payloads] << legacy.fetch(:payloads)
+  result[:legacy_payloads] << stream.fetch(:payloads)
   result[:providers][:openai] = legacy.merge(stream:)
   result[:old_executor] = run_old_executor(
     Legion::Extensions::Llm::Canonical::Response.from_hash(legacy.fetch(:result)),
@@ -388,9 +431,12 @@ else
   legacy = run_vllm_legacy
   stream = run_vllm_stream
   result[:legacy_payloads] << legacy.fetch(:payloads)
+  result[:legacy_payloads] << stream.fetch(:payloads)
   result[:providers][:vllm] = legacy.merge(stream:)
   result[:providers][:anthropic] = run_anthropic_renderer
   result[:providers][:bedrock] = run_bedrock_renderer
+  result[:legacy_payloads] << result[:providers].fetch(:anthropic).fetch(:payload)
+  result[:legacy_payloads] << result[:providers].fetch(:bedrock).fetch(:payload)
   result[:old_executor] = run_old_executor(
     Legion::Extensions::Llm::Canonical::Response.build(text: 'declined', stop_reason: :error, model: 'fixture-model'),
     stream_response: stream.fetch(:result),

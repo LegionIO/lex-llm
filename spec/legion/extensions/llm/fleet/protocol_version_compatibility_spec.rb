@@ -82,6 +82,11 @@ RSpec.describe Legion::Extensions::Llm::Fleet::Protocol do
     expect(rehydrated[:response_format]).to be_a(Legion::Extensions::Llm::Canonical::ResponseFormat)
     expect(rehydrated).not_to have_key(:required_features)
     expect(rehydrated).not_to have_key(:metadata)
+    expect(
+      Legion::Extensions::Llm::Fleet::WorkerExecution.rehydrate_wire_controls(
+        params: { response_format: nil }, operation: :chat
+      )
+    ).not_to have_key(:response_format)
     expect do
       Legion::Extensions::Llm::Fleet::WorkerExecution.rehydrate_wire_controls(
         params: { response_format: format.to_h.merge(strcit: true) }
