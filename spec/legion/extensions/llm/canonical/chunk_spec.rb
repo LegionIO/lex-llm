@@ -49,6 +49,31 @@ RSpec.describe Legion::Extensions::Llm::Canonical::Chunk do
     end
   end
 
+  describe '.tool_progress' do
+    it 'keeps the executing call and its progress distinct from generated content and results across the wire' do
+      chunk = described_class.tool_progress(
+        request_id: 'req', tool_call_id: 'call', delta: 'Preparing turn 2', index: 1,
+        conversation_id: 'conv', exchange_id: 'exch', metadata: { turn: 2 }
+      )
+      restored = described_class.from_hash(Legion::JSON.load(Legion::JSON.dump(chunk)))
+      expect(restored).to be_tool_progress
+      expect(restored.to_h.except(:timestamp)).to eq(chunk.to_h.except(:timestamp))
+      expect(restored.item_id).to eq('call')
+      expect(restored).not_to be_content
+      expect(restored.tool_call).to be_nil
+    end
+
+    it 'requires a request, tool call and display message on every construction path' do
+      fields = { type: :tool_progress, request_id: 'req', item_id: 'call', delta: 'Working' }
+      %i[request_id item_id delta].each do |key|
+        expect { described_class.build(**fields.except(key)) }.to raise_error(ArgumentError, /#{key}/)
+        expect { described_class.from_hash(fields.merge(key => ' ')) }.to raise_error(ArgumentError, /#{key}/)
+      end
+      expect { described_class.new(**fields, tool_call: { result: 'done' }) }.to raise_error(ArgumentError, /tool_progress/)
+      expect { described_class.build(**fields, stop_reason: :end_turn) }.to raise_error(ArgumentError, /tool_progress/)
+    end
+  end
+
   describe 'O03a — no finish_reason alias' do
     it 'does not translate finish_reason (it folds into metadata)' do
       chunk = described_class.from_hash(type: 'done', stop_reason: nil, finish_reason: 'stop')

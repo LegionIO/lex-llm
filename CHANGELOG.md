@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.14 - 2026-12-20
+
+- Add `Canonical::Chunk.tool_progress` for interim server tool status. It
+  preserves the request and call IDs through serialization and stays separate
+  from model content, arguments, usage and the final tool result.
+
 ## 0.8.12 - 2026-11-23
 
 ### Fixed
