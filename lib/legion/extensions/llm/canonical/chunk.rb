@@ -71,6 +71,12 @@ module Legion
             )
           end
 
+          # Interim, displayable status from an executing server tool. item_id
+          # identifies the call. Only ToolCall.with_result completes the call.
+          def self.tool_progress(request_id:, tool_call_id:, delta:, **attributes)
+            build(**attributes, type: :tool_progress, request_id:, item_id: tool_call_id, delta:)
+          end
+
           # Build a usage chunk.
           def self.usage_chunk(usage:, request_id:, conversation_id: nil, exchange_id: nil)
             build(type: :usage, request_id:, conversation_id:, exchange_id:, usage:)
@@ -175,6 +181,7 @@ module Legion
           def text_delta? = type == :text_delta
           def thinking_delta? = type == :thinking_delta
           def tool_call_delta? = type == :tool_call_delta
+          def tool_progress?(**) = type == :tool_progress
           def usage? = type == :usage
           def done? = type == :done
           def error? = type == :error
@@ -183,6 +190,17 @@ module Legion
           def content?
             %i[text_delta thinking_delta].include?(type)
           end
+
+          def self.validate_progress!(values:, site:, **)
+            %i[request_id item_id delta].each do |key|
+              value = values[key]
+              raise ArgumentError, "#{site}: tool_progress requires a non-blank #{key}" unless value.is_a?(::String) && !value.strip.empty?
+            end
+            return unless %i[tool_call usage stop_reason signature].any? { |key| !values[key].nil? }
+
+            raise ArgumentError, "#{site}: tool_progress cannot carry a tool call, usage, stop reason or signature"
+          end
+          private_class_method :validate_progress!
 
           # H1: the single strict constructor. Member shapes are validated
           # (type/stop_reason as String|Symbol, tool_call/usage through the
@@ -195,11 +213,12 @@ module Legion
             values[:tool_call] = normalize_tool_call!(values[:tool_call], site)
             values[:usage] = normalize_usage!(values[:usage], site)
             values[:metadata] = Strict.metadata!(values[:metadata], site)
+            validate_progress!(values:, site:) if values[:type] == :tool_progress
             values
           end
         end
 
-        Chunk::CHUNK_TYPES = %i[text_delta thinking_delta tool_call_delta usage done error].freeze
+        Chunk::CHUNK_TYPES = %i[text_delta thinking_delta tool_call_delta tool_progress usage done error].freeze
         Chunk::BUILD_SITE = 'Canonical::Chunk.build'
         Chunk::FROM_HASH_SITE = 'Canonical::Chunk.from_hash'
         Chunk::NEW_SITE = 'Canonical::Chunk.new'
