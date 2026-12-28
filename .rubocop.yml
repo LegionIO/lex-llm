@@ -9,6 +9,8 @@ AllCops:
   Exclude:
     - docs/**/*
     - vendor/**/*
+    - tmp/**/*
+    - .bundle/**/*
     - gemfiles/**/*
     - lib/generators/**/templates/**/*
   SuggestExtensions: false

@@ -21,8 +21,20 @@ module Legion
           def embedding_url(**) = '/v1/embeddings'
           def transcription_url = '/v1/audio/transcriptions'
 
-          def images_url(with:, mask:)
+          def images_url(with: nil, mask: nil, **)
             with || mask ? '/v1/images/edits' : '/v1/images/generations'
+          end
+
+          # OpenAI wire usage → canonical keys (edge translation, O03a).
+          def self.parse_usage(usage:, **)
+            return nil if usage.to_h.empty?
+
+            Legion::Extensions::Llm::Canonical::Usage.build(
+              input_tokens: usage.fetch('prompt_tokens', usage['input_tokens']),
+              output_tokens: usage.fetch('completion_tokens', usage['output_tokens']),
+              cache_read_tokens: usage.dig('prompt_tokens_details', 'cached_tokens') || usage.dig('input_tokens_details', 'cached_tokens'),
+              thinking_tokens: usage.dig('completion_tokens_details', 'reasoning_tokens') || usage.dig('output_tokens_details', 'reasoning_tokens')
+            )
           end
 
           private
@@ -191,7 +203,7 @@ module Legion
               text: extraction.content,
               thinking: thinking_value(extraction),
               tool_calls: parse_tool_calls(message['tool_calls']),
-              usage: openai_usage_to_canonical(body['usage']),
+              usage: Legion::Extensions::Llm::Provider::OpenAICompatible.parse_usage(usage: body['usage']),
               stop_reason: stop_reason_lookup(body.dig('choices', 0, 'finish_reason')),
               model: body['model']
             )
@@ -210,18 +222,6 @@ module Legion
             return nil if extraction.thinking.nil? && extraction.signature.nil?
 
             Canonical::Thinking.build(content: extraction.thinking, signature: extraction.signature)
-          end
-
-          # OpenAI wire usage → canonical keys (edge translation, O03a).
-          def openai_usage_to_canonical(usage)
-            return nil if usage.to_h.empty?
-
-            Canonical::Usage.build(
-              input_tokens: usage['prompt_tokens'],
-              output_tokens: usage['completion_tokens'],
-              cache_read_tokens: usage.dig('prompt_tokens_details', 'cached_tokens') || usage.dig('input_tokens_details', 'cached_tokens'),
-              thinking_tokens: usage.dig('completion_tokens_details', 'reasoning_tokens') || usage.dig('output_tokens_details', 'reasoning_tokens')
-            )
           end
 
           # One chunk-parse boundary (08 R2): returns a Canonical::Chunk or an
@@ -246,7 +246,7 @@ module Legion
             content = delta['content']
             chunks << Canonical::Chunk.text_delta(delta: content.to_s, request_id: nil) if content
             chunks.concat(parse_streaming_tool_calls(delta['tool_calls']))
-            canonical_usage = openai_usage_to_canonical(usage)
+            canonical_usage = Legion::Extensions::Llm::Provider::OpenAICompatible.parse_usage(usage: usage)
             chunks << Canonical::Chunk.usage_chunk(usage: canonical_usage, request_id: nil) if canonical_usage
             # The accumulator records this reason without emitting the marker.
             # Streaming emits the sole final done after trailing usage arrives.
@@ -312,7 +312,7 @@ module Legion
               text: text,
               model: model.respond_to?(:id) ? model.id : model,
               embedding: vectors,
-              usage: openai_usage_to_canonical(usage)
+              usage: Legion::Extensions::Llm::Provider::OpenAICompatible.parse_usage(usage: usage)
             }.compact
           end
 

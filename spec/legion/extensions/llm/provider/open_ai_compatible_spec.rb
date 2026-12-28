@@ -21,6 +21,12 @@ RSpec.describe Legion::Extensions::Llm::Provider::OpenAICompatible do
   let(:provider) { provider_class.new(Legion::Extensions::Llm.config) }
   let(:model_id) { 'model-a' }
 
+  it 'publishes the default image endpoint and selects edits for image inputs' do
+    expect(provider.endpoint_manifest[:images]).to eq('/v1/images/generations')
+    expect(provider.images_url(with: 'image.png')).to eq('/v1/images/edits')
+    expect(provider.images_url(mask: 'mask.png')).to eq('/v1/images/edits')
+  end
+
   it 'renders chat payloads for OpenAI-compatible servers (canonical in, O4 temperature from Params)' do
     payload = chat_payload
 
@@ -117,6 +123,13 @@ RSpec.describe Legion::Extensions::Llm::Provider::OpenAICompatible do
     expect(response.tool_calls.first).to be_a(canonical::ToolCall)
     expect(response.tool_calls.first.arguments).to eq('id' => 1)
     expect(response.stop_reason).to be_nil
+  end
+
+  it 'preserves Responses usage totals and token details through the shared parser' do
+    usage = { 'input_tokens' => 12, 'output_tokens' => 8, 'input_tokens_details' => { 'cached_tokens' => 4 },
+              'output_tokens_details' => { 'reasoning_tokens' => 3 } }
+    response = provider.send(:parse_completion_response, fake_response(completion_body.merge('usage' => usage)))
+    expect(response.usage).to eq(canonical::Usage.build(input_tokens: 12, output_tokens: 8, cache_read_tokens: 4, thinking_tokens: 3))
   end
 
   it 'maps finish_reason through the StopReasonMapping vocabulary' do

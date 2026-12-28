@@ -76,6 +76,11 @@ vocabulary, even when the terminal delta is empty. The accumulator retains that
 reason while accepting trailing usage; the streaming wrapper emits exactly one
 final canonical `done`. Missing or unknown reasons remain absent.
 
+`Canonical::Chunk.tool_progress` carries a running server tool's status in
+`delta`, the tool call ID in `item_id` and the owning request ID in `request_id`.
+The executor produces this event during dispatch. It carries no generated
+content, argument fragments, usage or terminal result.
+
 `Routing::RequestRequirements` is the shared immutable record for operation,
 capabilities, context/input/output bounds, modality, pins, hint disposition, routing
 seed and attempt limit. It validates supplied facts without reading settings or
@@ -213,7 +218,7 @@ end
 | `Error` | `lib/.../error.rb` | Base error class for lex-llm. |
 | `Errors::UnsupportedCapability` | `lib/.../errors/unsupported_capability.rb` | Raised when a provider lacks a requested capability. |
 | `Utils` | `lib/.../utils.rb` | Shared utility methods. |
-| `VERSION` | `lib/.../version.rb` | Current gem version (`0.8.8`). |
+| `VERSION` | `lib/.../version.rb` | Current gem version. |
 
 ---
 

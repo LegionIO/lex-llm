@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.14 - 2026-12-22
+
+- Add `Canonical::Chunk.tool_progress` for interim server tool status. It
+  preserves the request and call IDs through serialization and stays separate
+  from model content, arguments, usage and the final tool result.
+- Expose `tool_progress?` on every chunk so consumers can check the first
+  provider delta without interrupting a stream. Fleet continues to use v3.
+- Publish the default image generation URL in OpenAI-compatible endpoint manifests. Image or mask inputs still select edits.
+- Share `Provider::OpenAICompatible.parse_usage` across Chat Completions and Responses, including input and output totals.
+- Expose the middleware's HTTP error mapping as `ErrorMiddleware.error_for` for provider hooks.
+- Share fleet keyword splitting and Canonical completion parameters in `Fleet::CallableParams`.
+
 ## 0.8.12 - 2026-11-23
 
 ### Fixed

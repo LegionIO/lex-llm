@@ -3,6 +3,14 @@
 require 'spec_helper'
 
 RSpec.describe Legion::Extensions::Llm::ErrorMiddleware do
+  it 'uses the same typed errors for status-only provider hooks and HTTP failures' do
+    [400, 401, 402, 403, 429, 500, 503, 529].each do |status|
+      response = Struct.new(:status, :body).new(status, '')
+      error = described_class.error_for(status: status)
+      expect { described_class.parse_error(provider: nil, response: response) }.to raise_error(error.class, error.message)
+    end
+  end
+
   describe '.parse_error' do
     let(:provider) { instance_double(Legion::Extensions::Llm::Provider, parse_error: 'provider error') }
 
