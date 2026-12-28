@@ -181,7 +181,7 @@ module Legion
           def text_delta? = type == :text_delta
           def thinking_delta? = type == :thinking_delta
           def tool_call_delta? = type == :tool_call_delta
-          def tool_progress?(**) = type == :tool_progress
+          def tool_progress? = type == :tool_progress
           def usage? = type == :usage
           def done? = type == :done
           def error? = type == :error
