@@ -100,6 +100,7 @@ module Legion
       require_relative 'llm/utils'
 
       # --- Fleet protocol (depends on Provider) ---
+      require 'legion/extensions/llm/fleet/callable_params'
       require_relative 'llm/fleet/protocol'
       require_relative 'llm/fleet/settings'
       require_relative 'llm/fleet/token_error'

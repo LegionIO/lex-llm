@@ -10,6 +10,7 @@
 - Publish the default image generation URL in OpenAI-compatible endpoint manifests. Image or mask inputs still select edits.
 - Share `Provider::OpenAICompatible.parse_usage` across Chat Completions and Responses, including input and output totals.
 - Expose the middleware's HTTP error mapping as `ErrorMiddleware.error_for` for provider hooks.
+- Share fleet keyword splitting and Canonical completion parameters in `Fleet::CallableParams`.
 
 ## 0.8.12 - 2026-11-23
 
