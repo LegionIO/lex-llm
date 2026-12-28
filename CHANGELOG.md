@@ -9,6 +9,7 @@
   provider delta without interrupting a stream. Fleet continues to use v3.
 - Publish the default image generation URL in OpenAI-compatible endpoint manifests. Image or mask inputs still select edits.
 - Share `Provider::OpenAICompatible.parse_usage` across Chat Completions and Responses, including input and output totals.
+- Expose the middleware's HTTP error mapping as `ErrorMiddleware.error_for` for provider hooks.
 
 ## 0.8.12 - 2026-11-23
 
