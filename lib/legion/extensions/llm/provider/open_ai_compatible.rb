@@ -21,7 +21,7 @@ module Legion
           def embedding_url(**) = '/v1/embeddings'
           def transcription_url = '/v1/audio/transcriptions'
 
-          def images_url(with:, mask:)
+          def images_url(with: nil, mask: nil, **)
             with || mask ? '/v1/images/edits' : '/v1/images/generations'
           end
 

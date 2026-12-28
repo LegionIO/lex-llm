@@ -21,6 +21,12 @@ RSpec.describe Legion::Extensions::Llm::Provider::OpenAICompatible do
   let(:provider) { provider_class.new(Legion::Extensions::Llm.config) }
   let(:model_id) { 'model-a' }
 
+  it 'publishes the default image endpoint and selects edits for image inputs' do
+    expect(provider.endpoint_manifest[:images]).to eq('/v1/images/generations')
+    expect(provider.images_url(with: 'image.png')).to eq('/v1/images/edits')
+    expect(provider.images_url(mask: 'mask.png')).to eq('/v1/images/edits')
+  end
+
   it 'renders chat payloads for OpenAI-compatible servers (canonical in, O4 temperature from Params)' do
     payload = chat_payload
 
