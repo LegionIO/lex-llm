@@ -4,7 +4,7 @@ require 'spec_helper'
 require 'faraday/net_http'
 
 RSpec.describe Legion::Extensions::Llm::Connection do
-  describe 'retry middleware configuration' do
+  describe 'retry behavior' do
     let(:provider) do
       instance_double(
         Legion::Extensions::Llm::Provider,
@@ -108,13 +108,13 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       expect(shared_context).to eq(trace_id: 'stream-trace')
     end
 
-    it 'retains idempotent retries without replaying generation POSTs' do
+    it 'gates retries through the request-local transport policy' do
       connection = described_class.new(provider, config).connection
       retry_handler = connection.builder.handlers.find { |handler| handler.klass == Faraday::Retry::Middleware }
       retry_options = retry_handler.instance_variable_get(:@args).first
 
-      expect(retry_options[:methods]).to include(:get)
-      expect(retry_options[:methods]).not_to include(:post)
+      expect(retry_options[:methods]).to eq([])
+      expect(retry_options[:retry_if]).to be_a(Proc)
     end
   end
 
@@ -162,10 +162,16 @@ RSpec.describe Legion::Extensions::Llm::Connection do
           end
         end
 
-        it 'does not replay a generation POST' do
-          expect { client.post('/generation', payload) }.to raise_error(error_class)
+        it 'does not replay a single-submission generation POST' do
+          expect { client.post('/generation', payload, submit_once: true) }.to raise_error(error_class)
 
           expect(attempts).to eq([{ method: :post, body: Legion::JSON.dump(payload) }])
+        end
+
+        it 'keeps configured retries for an ordinary POST' do
+          expect { client.post('/generation', payload) }.to raise_error(error_class)
+
+          expect(attempts).to eq(Array.new(3) { { method: :post, body: Legion::JSON.dump(payload) } })
         end
 
         it 'retries an idempotent GET until its configured attempt bound' do

@@ -49,10 +49,11 @@ module Legion
           end
         end
 
-        def post(url, payload, &)
+        def post(url, payload, submit_once: false, &)
           @connection.post url, payload do |req|
             req.headers.merge! @provider.headers if @provider.respond_to?(:headers)
             yield req if block_given?
+            req.options.context = (req.options.context || {}).merge(llm_submit_once: true) if submit_once == true
             setup_stream_timeout(req)
           end
         end
@@ -149,7 +150,13 @@ module Legion
             interval: @config.retry_interval,
             interval_randomness: @config.retry_interval_randomness,
             backoff_factor: @config.retry_backoff_factor,
-            methods: Faraday::Retry::Middleware::IDEMPOTENT_METHODS,
+            # Faraday's method allowlist bypasses retry_if, so every retry must
+            # pass the request-local gate. Shared connections retain no policy.
+            methods: [],
+            retry_if: lambda { |env, _error|
+              env.request.context&.fetch(:llm_submit_once, false) != true &&
+                (env.method == :post || Faraday::Retry::Middleware::IDEMPOTENT_METHODS.include?(env.method))
+            },
             exceptions: retry_exceptions
           }
         end

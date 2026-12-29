@@ -98,7 +98,10 @@ module Legion
             lane = exact_lane!(snapshot, record, envelope, operation)
             lease = registry.acquire(callable_handle: lane.callable_handle)
             begin
-              dispatch_operation(lease.callable, operation, lane.model, exact_params(envelope))
+              params = exact_params(envelope)
+              submit_once = envelope.submit_once?
+              response = dispatch_operation(lease.callable, operation, lane.model, params, submit_once: submit_once)
+              enrich_routing(response, lane: lane)
             ensure
               lease.release
             end
@@ -198,16 +201,17 @@ module Legion
             raise Legion::Extensions::Llm::Fleet::ContractError, e.message, cause: e
           end
 
-          def dispatch_operation(callable, operation, model, params)
+          def dispatch_operation(callable, operation, model, params, submit_once: false)
             params = rehydrate_wire_controls(params: params) if %i[chat stream_chat count_tokens].include?(operation)
+            transport = submit_once == true ? { submit_once: true } : {}
 
             case operation
             when :chat
               callable.chat(rehydrate_wire_messages(require_param!(params, :messages, operation)), model: model,
-                                                                                                   **params.except(:messages))
+                                                                                                   **params.except(:messages), **transport)
             when :stream_chat
               callable.stream_chat(rehydrate_wire_messages(require_param!(params, :messages, operation)), model: model,
-                                                                                                          **params.except(:messages))
+                                                                                                          **params.except(:messages), **transport)
             when :count_tokens
               callable.count_tokens(messages: rehydrate_wire_messages(require_param!(params, :messages, operation)), model: model,
                                     **params.except(:messages))
@@ -226,6 +230,22 @@ module Legion
             else
               raise ContractError, "unsupported exact operation: #{operation}"
             end
+          end
+
+          # Enrich the response routing with the lane's immutable
+          # model_revision_evidence captured BEFORE callable dispatch.
+          # Only attaches a nonempty String when known; never synthesizes.
+          def enrich_routing(response, lane:)
+            return response unless response.is_a?(Legion::Extensions::Llm::Canonical::Response)
+
+            evidence = lane.model_revision_evidence
+            return response unless evidence.respond_to?(:known?) && evidence.known?
+
+            revision = evidence.value
+            return response unless revision.is_a?(::String) && !revision.strip.empty?
+
+            merged = (response.routing || {}).merge(model_revision: revision)
+            response.with(routing: merged)
           end
 
           def dispatch_image(callable, model, params)

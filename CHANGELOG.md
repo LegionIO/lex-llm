@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.15 - 2026-12-28
+
+- Carry a signed single-submission constraint through fleet chat and streaming, disable transport retries and requeue for those calls, and keep the flag out of the provider payload.
+- Attach the executing lane's observed model revision to fleet results when available.
+
 ## 0.8.14 - 2026-12-22
 
 - Add `Canonical::Chunk.tool_progress` for interim server tool status. It

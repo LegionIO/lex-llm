@@ -91,6 +91,7 @@ module Legion
                 provider_instance: @options[:provider_instance],
                 model: @options[:model],
                 params: @options[:params] || {},
+                submit_once: @options[:submit_once],
                 reply_to: reply_to,
                 message_context: @options[:message_context],
                 caller: @options[:caller],
