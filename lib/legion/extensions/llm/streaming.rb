@@ -15,11 +15,11 @@ module Legion
 
         module_function
 
-        def stream_response(connection, payload, additional_headers = {}, model: nil, &block)
+        def stream_response(connection, payload, additional_headers = {}, model: nil, submit_once: false, &block)
           accumulator = StreamAccumulator.new
-
+          transport_options = submit_once == true ? { submit_once: true } : {}
           begin
-            connection.post stream_url, payload do |req|
+            connection.post stream_url, payload, **transport_options do |req|
               req.headers = additional_headers.merge(req.headers) unless additional_headers.empty?
               on_chunk = build_stream_callback(accumulator, block)
               log.debug { "Stream callback prepared: #{on_chunk.inspect}" } if Legion::Extensions::Llm.config.log_stream_debug

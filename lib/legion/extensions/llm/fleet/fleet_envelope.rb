@@ -53,6 +53,7 @@ module Legion
           def provider_instance = self[:provider_instance]
           def model = self[:model]
           def params = self[:params] || {}
+          def submit_once? = self[:submit_once] == true
           def reply_to = self[:reply_to]
           def message_context = self[:message_context] || {}
           def trace_context = self[:trace_context] || {}

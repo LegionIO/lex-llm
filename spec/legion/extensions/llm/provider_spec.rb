@@ -133,7 +133,7 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       expect(provider.chat([], model: 'test-model')).to eq('ok')
       expect(provider).to have_received(:complete).with(
         [], tools: [], model: 'test-model', params: nil, headers: {},
-            schema: nil, thinking: nil, tool_prefs: nil
+            schema: nil, thinking: nil, tool_prefs: nil, submit_once: false
       )
     end
 

@@ -54,7 +54,7 @@ module Legion
             handle_exception(e, level: :warn, handled: false, operation: 'llm.fleet.provider_responder.call',
                                 provider_family:)
             safe_publish_error(envelope, e) if defined?(envelope) && envelope
-            reject(delivery || properties, requeue: requeue_error?(e))
+            reject(delivery || properties, requeue: envelope&.submit_once? != true && requeue_error?(e))
             raise
           end
 
@@ -140,7 +140,7 @@ module Legion
               code: error_code(error),
               message: error.message,
               error_class: error.class.name,
-              retryable: retryable_error?(error),
+              retryable: envelope.submit_once? ? false : retryable_error?(error),
               metadata: {},
               execution_contract: envelope.execution_contract,
               offering_id: envelope.offering_id
