@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# rubocop:disable-next Metrics/ParameterLists -- factory methods have many params
+# rubocop:disable Metrics/ParameterLists -- factories preserve the canonical record fields
 module Legion
   module Extensions
     module Llm
@@ -158,3 +158,5 @@ module Legion
     end
   end
 end
+
+# rubocop:enable Metrics/ParameterLists

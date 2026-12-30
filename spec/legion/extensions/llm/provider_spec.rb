@@ -62,6 +62,102 @@ RSpec.describe Legion::Extensions::Llm::Provider do
     end
   end
 
+  describe 'Hash config HTTP execution' do
+    let(:provider) do
+      klass = Class.new(described_class) do
+        include Legion::Extensions::Llm::Provider::OpenAICompatible
+
+        def api_base = config.base_url
+      end
+      klass.new(options)
+    end
+    let(:options) { { base_url: 'https://hash-config.invalid' }.freeze }
+    let(:messages) { [Legion::Extensions::Llm::Canonical::Message.build(role: :user, content: 'hello')] }
+    let(:requests) { [] }
+    let(:stubs) do
+      Faraday::Adapter::Test::Stubs.new do |stub|
+        stub.post('/v1/chat/completions') do |env|
+          requests << { open_timeout: env.request.open_timeout, timeout: env.request.timeout, read_timeout: env.request.read_timeout }
+          headers = { 'content-type' => 'application/json' }
+          if env.request.on_data
+            body = { model: 'selected', choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }
+            env.status = 200
+            env.response_headers = headers
+            wire = "data: #{Legion::JSON.dump(body)}\n\ndata: [DONE]\n\n"
+            env.request.on_data.call(wire, wire.bytesize, env)
+            [200, headers, '']
+          else
+            body = { model: 'selected', choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] }
+            [200, headers, Legion::JSON.dump(body)]
+          end
+        end
+      end
+    end
+
+    around do |example|
+      original = Legion::Settings.loader.settings[:extensions]
+      Legion::Settings.loader.settings[:extensions] = {
+        llm: Legion::Extensions::Llm.default_settings.merge(request_timeout: 90, open_timeout: 7, stream_idle_timeout: 45)
+      }
+      example.run
+    ensure
+      Legion::Settings.loader.settings[:extensions] = original
+    end
+
+    before { provider.connection.connection.builder.adapter :test, stubs }
+    after { provider.disconnect }
+
+    it 'executes ordinary sync and streaming calls from the actual minimal base_url Hash shape' do
+      expect(provider.chat(messages, model: 'selected').text).to eq('ok')
+      chunks = []
+      provider.stream_chat(messages, model: 'selected') { |chunk| chunks << chunk }
+
+      defaults = Legion::Extensions::Llm::Configuration.new
+      expect(chunks.count(&:done?)).to eq(1)
+      expect(requests).to eq([
+                               { open_timeout: defaults.open_timeout, timeout: defaults.request_timeout, read_timeout: nil },
+                               { open_timeout: defaults.open_timeout, timeout: defaults.request_timeout, read_timeout: defaults.stream_idle_timeout }
+                             ])
+      expect(options).to eq(base_url: 'https://hash-config.invalid')
+    end
+
+    context 'with explicit timeout overrides and zero retries' do
+      let(:options) { { base_url: 'https://hash-config.invalid', request_timeout: 12, open_timeout: 2, stream_idle_timeout: 9, max_retries: 0 } }
+
+      it 'preserves overrides and sends each failing sync/stream request once' do
+        expect(provider.config.request_timeout).to eq(12)
+        expect(provider.config.open_timeout).to eq(2)
+        expect(provider.config.stream_idle_timeout).to eq(9)
+        expect(provider.config.max_retries).to eq(0)
+        failing = Faraday::Adapter::Test::Stubs.new do |stub|
+          stub.post('/v1/chat/completions') do |env|
+            requests << env.request.read_timeout
+            raise Faraday::TimeoutError, 'reply timeout'
+          end
+        end
+        provider.connection.connection.builder.adapter :test, failing
+        expect { provider.chat(messages, model: 'selected') }.to raise_error(Faraday::TimeoutError)
+        chunks = []
+        expect { provider.stream_chat(messages, model: 'selected') { |chunk| chunks << chunk } }.to raise_error(Faraday::TimeoutError)
+        expect(chunks).to all(be_a(Legion::Extensions::Llm::Canonical::Chunk))
+        expect(requests).to eq([nil, 9])
+      end
+    end
+
+    context 'with an explicitly invalid nil streaming timeout' do
+      let(:options) { { base_url: 'https://hash-config.invalid', stream_idle_timeout: nil, max_retries: 0 } }
+
+      it 'keeps ordinary sync working and refuses the stream before its HTTP submission' do
+        expect(provider.chat(messages, model: 'selected').text).to eq('ok')
+        chunks = []
+        expect { provider.stream_chat(messages, model: 'selected') { |chunk| chunks << chunk } }
+          .to raise_error(ArgumentError, /stream_idle_timeout must be a positive finite number/)
+        expect(chunks).to all(be_a(Legion::Extensions::Llm::Canonical::Chunk))
+        expect(requests.size).to eq(1)
+      end
+    end
+  end
+
   describe '#readiness' do
     it 'returns non-live routing readiness metadata without calling provider endpoints' do
       provider_class = Class.new(described_class) do
@@ -146,6 +242,28 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       expect(seen).to eq(['chunk'])
     end
 
+    it 'keeps strict legacy complete overrides usable for sync and streaming calls' do
+      legacy_class = Class.new(provider_class) do
+        attr_reader :legacy_arguments
+
+        # rubocop:disable-next Metrics/ParameterLists -- preserve the supported legacy signature without **
+        def complete(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil, tool_prefs: nil, &)
+          @legacy_arguments = { messages: messages, model: model, tools: tools, params: params, headers: headers,
+                                schema: schema, thinking: thinking, tool_prefs: tool_prefs }
+          return yield('legacy-chunk') if block_given?
+
+          'legacy-response'
+        end
+      end
+      legacy = legacy_class.new(Legion::Extensions::Llm.config)
+      expect(legacy.chat([], model: 'test-model')).to eq('legacy-response')
+      chunks = []
+      legacy.stream_chat([], model: 'test-model') { |chunk| chunks << chunk }
+      expect(chunks).to eq(['legacy-chunk'])
+      expect(legacy.legacy_arguments).to include(messages: [], model: 'test-model')
+      expect { legacy.chat([], model: 'test-model', submit_once: true) }.to raise_error(ArgumentError, /unknown keyword/)
+    end
+
     # 0.8.0 (07 C5): the legacy ModelOffering production path is deleted — the
     # per-gem writer publishes; the base read path serves the activated
     # inventory offerings for this instance from the registry snapshot.
@@ -201,8 +319,8 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       it 'accepts Hash<name, Canonical::ToolDefinition> through chat and stream_chat' do
         expect(provider.chat([], model: 'test-model', tools: { get_weather: tool })).to eq('ok')
         expect do
-          # rubocop:disable-next Lint/EmptyBlock -- the streamed chunk is consumed by the stub
-          provider.stream_chat([], model: 'test-model', tools: { get_weather: tool }) { |_c| }
+          # The streamed chunk is consumed by the stub.
+          provider.stream_chat([], model: 'test-model', tools: { get_weather: tool }) { |_c| } # rubocop:disable Lint/EmptyBlock
         end.not_to raise_error
       end
 

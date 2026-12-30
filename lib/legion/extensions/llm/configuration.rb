@@ -70,7 +70,9 @@ module Legion
         # The model_registry_file option is deleted with the Models catalog
         # (the second inventory) — the SSOT registry is the only inventory.
 
-        option :request_timeout, 300
+        option :request_timeout, -> { Legion::Extensions::Llm.settings[:request_timeout] }
+        option :open_timeout, -> { Legion::Extensions::Llm.settings[:open_timeout] }
+        option :stream_idle_timeout, -> { Legion::Extensions::Llm.settings[:stream_idle_timeout] }
         option :max_retries, 3
         option :retry_interval, 0.1
         option :retry_backoff_factor, 2

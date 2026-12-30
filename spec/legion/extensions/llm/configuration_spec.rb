@@ -8,6 +8,8 @@ RSpec.describe Legion::Extensions::Llm::Configuration do
 
     it 'applies core default values' do
       expect(config.request_timeout).to eq(300)
+      expect(config.open_timeout).to eq(5)
+      expect(config.stream_idle_timeout).to eq(300)
       expect(config.max_retries).to eq(3)
       expect(config.retry_interval).to eq(0.1)
       expect(config.retry_backoff_factor).to eq(2)
@@ -15,7 +17,7 @@ RSpec.describe Legion::Extensions::Llm::Configuration do
     end
 
     it 'exposes a discoverable options API' do
-      expect(described_class.options).to include(:request_timeout)
+      expect(described_class.options).to include(:request_timeout, :open_timeout, :stream_idle_timeout)
     end
 
     it 'declares no model-defaulting options (H4: model choice belongs to the router)' do
@@ -35,6 +37,39 @@ RSpec.describe Legion::Extensions::Llm::Configuration do
 
     it 'defaults cache_control_prefix_tokens to 4' do
       expect(config.cache_control_prefix_tokens).to eq(4)
+    end
+  end
+
+  describe 'timeout settings' do
+    around do |example|
+      original = Legion::Settings.loader.settings[:extensions]
+      example.run
+    ensure
+      Legion::Settings.loader.settings[:extensions] = original
+    end
+
+    it 'registers extension defaults once through native Settings at entrypoint load' do
+      defaults = Legion::Settings.loader.merged_modules[:extensions][:llm]
+      expect(defaults).to include(request_timeout: 300, open_timeout: 5, stream_idle_timeout: 300)
+    end
+
+    it 'reads already registered values without registering or merging defaults during construction' do
+      allow(Legion::Settings).to receive(:merge_settings).and_call_original
+      described_class.new
+      described_class.new
+      expect(Legion::Settings).not_to have_received(:merge_settings)
+    end
+
+    it 'uses extension-owned defaults and preserves configured timeout values' do
+      Legion::Settings.loader.settings[:extensions] = { llm: { open_timeout: 7, stream_idle_timeout: 45, log_level: :debug } }
+      Legion::Settings.merge_settings(:extensions, { llm: Legion::Extensions::Llm.default_settings })
+      configured = described_class.new
+      expect(configured.request_timeout).to eq(Legion::Extensions::Llm.default_settings[:request_timeout])
+      expect(configured.open_timeout).to eq(7)
+      expect(configured.stream_idle_timeout).to eq(45)
+      expect(configured.log_level).to eq(Logger::DEBUG)
+      configured.open_timeout = 9
+      expect(configured.open_timeout).to eq(9)
     end
   end
 

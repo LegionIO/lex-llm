@@ -9,7 +9,7 @@ require 'faraday/multipart'
 require 'faraday/retry'
 require 'legion/json'
 require 'legion/logging'
-require 'legion/settings/helper'
+require 'legion/settings'
 # legion/cache writes DEBUG lines to $stdout on first load; suppress them here
 # so callers that capture our stdout (e.g. Open3-based integration tests) are unaffected.
 begin
@@ -161,6 +161,9 @@ module Legion
 
       def self.default_settings
         {
+          request_timeout: 300,
+          open_timeout: 5,
+          stream_idle_timeout: 300,
           ssl: {
             verify: false
           },
@@ -208,3 +211,5 @@ module Legion
     end
   end
 end
+
+Legion::Settings.merge_settings(:extensions, { llm: Legion::Extensions::Llm.default_settings })

@@ -44,8 +44,8 @@ RSpec.shared_examples 'B1 — central canonical enforcement (08 F2)' do
     end
 
     it "stream_chat rejects #{label} with a typed ArgumentError" do
-      # rubocop:disable-next Lint/EmptyBlock -- the block never runs: enforcement raises first
-      expect { callable.stream_chat(bad_messages, model: 'm') { |_c| } }
+      # The block never runs: enforcement raises first.
+      expect { callable.stream_chat(bad_messages, model: 'm') { |_c| } } # rubocop:disable Lint/EmptyBlock
         .to raise_error(ArgumentError, /Canonical::Message/)
     end
 
@@ -120,8 +120,8 @@ RSpec.shared_examples 'B3 — operation preservation (PR #189 defect class)' do
       block&.call(CAN::Chunk.done(request_id: nil))
     end
 
-    # rubocop:disable-next Lint/EmptyBlock -- the block is the assertion target
-    callable.stream_chat([CAN::Message.build(role: :user, content: 'hi')], model: 'm') { |_c| }
+    # The block is the assertion target.
+    callable.stream_chat([CAN::Message.build(role: :user, content: 'hi')], model: 'm') { |_c| } # rubocop:disable Lint/EmptyBlock
 
     expect(stream_invocations).to eq(1)
     expect(chat_invocations).to eq(0)
@@ -323,7 +323,7 @@ end
 RSpec.shared_examples 'F5 — response envelope (06 E3/E4)' do
   it 'carries the serialized Canonical::Response and never the thinking member' do
     thinking_callable = Class.new do
-      def chat(_messages, model:, **_rest)
+      def chat(_messages, model:, **)
         CAN::Response.build(
           text: 'done', model: model, stop_reason: :end_turn,
           thinking: CAN::Thinking.build(content: 'secret-reasoning')

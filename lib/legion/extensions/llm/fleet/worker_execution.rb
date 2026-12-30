@@ -96,9 +96,13 @@ module Legion
             record = available_record!(snapshot, instance_key)
             operation = exact_operation(envelope)
             lane = exact_lane!(snapshot, record, envelope, operation)
+            raise Legion::Extensions::Llm::Fleet::ContractError, 'submit_once is not supported; configure max_retries on the provider connection' if envelope.key?(:submit_once)
+
             lease = registry.acquire(callable_handle: lane.callable_handle)
             begin
-              dispatch_operation(lease.callable, operation, lane.model, exact_params(envelope))
+              params = exact_params(envelope)
+              response = dispatch_operation(lease.callable, operation, lane.model, params)
+              enrich_routing(response, lane: lane)
             ensure
               lease.release
             end
@@ -226,6 +230,22 @@ module Legion
             else
               raise ContractError, "unsupported exact operation: #{operation}"
             end
+          end
+
+          # Enrich the response routing with the lane's immutable
+          # model_revision_evidence captured BEFORE callable dispatch.
+          # Only attaches a nonempty String when known; never synthesizes.
+          def enrich_routing(response, lane:)
+            return response unless response.is_a?(Legion::Extensions::Llm::Canonical::Response)
+
+            evidence = lane.model_revision_evidence
+            return response unless evidence.respond_to?(:known?) && evidence.known?
+
+            revision = evidence.value
+            return response unless revision.is_a?(::String) && !revision.strip.empty?
+
+            merged = (response.routing || {}).merge(model_revision: revision)
+            response.with(routing: merged)
           end
 
           def dispatch_image(callable, model, params)

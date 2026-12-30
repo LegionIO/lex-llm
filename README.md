@@ -534,6 +534,39 @@ Key settings paths:
 - `extensions.llm.model_whitelist` / `model_blacklist` -- provider-level model filters
 - `extensions.llm.<family>.instance.<name>.model_whitelist` -- per-instance override
 
+### HTTP deadlines and retries
+
+`Legion::Extensions::Llm::Configuration` exposes separate deadlines:
+
+| Option | Default (seconds) | Scope |
+|---|---:|---|
+| `open_timeout` | 5 | Connection establishment |
+| `request_timeout` | 300 | Non-streaming request duration |
+| `stream_idle_timeout` | 300 | Maximum gap without response progress |
+
+Streaming requests remove the total-transfer deadline on both Net::HTTP and
+Typhoeus. A progressing stream can exceed `request_timeout`; a stalled stream
+still fails. Typhoeus reports its idle callback abort as `Faraday::ConnectionFailed`,
+while Net::HTTP reports `Faraday::TimeoutError`. Request-local deadline state
+does not mutate a caller's shared or frozen context. Each native Typhoeus retry
+starts a fresh idle window and byte counter. Faraday retains its configured
+timeout values; the stream-aware native Typhoeus adapter removes only libcurl's
+total-transfer timeout while retaining the configured connect and idle limits.
+
+Timeout defaults are owned by `Legion::Extensions::Llm.default_settings`,
+registered through native Settings when lex-llm loads, and read directly from
+`extensions.llm` through Configuration. Provider
+Hash inputs resolve those same timeout defaults before constructing a connection,
+while explicit Hash values and Configuration assignments remain supported. The
+deadline clock is the runtime monotonic clock, rather than a deployment setting.
+
+Automatic connection retries retain the configured `max_retries` policy. Set it
+to `0` before constructing a provider or Connection to disable HTTP retries for
+both synchronous and streaming calls. The existing `chat`, `stream_chat` and
+`complete` signatures remain unchanged; retry options do not enter Canonical
+parameters or provider JSON. A configured HTTP retry count does not change
+fleet broker delivery policy or establish a single-submission fleet guarantee.
+
 ### TLS verification and custom certificate authorities
 
 Shared provider inference, catalog discovery, and readiness connections read

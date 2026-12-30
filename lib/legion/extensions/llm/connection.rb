@@ -5,6 +5,8 @@ module Legion
     module Llm
       # Connection class for managing API connections to various providers.
       class Connection
+        require 'legion/extensions/llm/connection/stream_idle_deadline'
+
         include Legion::Logging::Helper
 
         attr_reader :provider, :connection, :config
@@ -53,6 +55,7 @@ module Legion
           @connection.post url, payload do |req|
             req.headers.merge! @provider.headers if @provider.respond_to?(:headers)
             yield req if block_given?
+            setup_stream_timeout(req)
           end
         end
 
@@ -60,6 +63,7 @@ module Legion
           @connection.get url do |req|
             req.headers.merge! @provider.headers if @provider.respond_to?(:headers)
             yield req if block_given?
+            setup_stream_timeout(req)
           end
         end
 
@@ -78,6 +82,24 @@ module Legion
 
         def setup_timeout(faraday)
           faraday.options.timeout = @config.request_timeout
+          faraday.options.open_timeout = @config.open_timeout
+        end
+
+        def setup_stream_timeout(request)
+          return unless request.options.on_data
+
+          idle_timeout = @config.stream_idle_timeout
+          raise ArgumentError, 'stream_idle_timeout must be a positive finite number' unless idle_timeout.is_a?(Numeric) && idle_timeout.positive? && idle_timeout.finite?
+
+          # Keep configured Faraday timeout values. Net::HTTP uses the explicit
+          # per-read bound; our Typhoeus adapter removes only libcurl's total
+          # transfer limit and enforces this idle policy with its callback.
+          request.options.write_timeout ||= request.options.timeout
+          request.options.read_timeout = idle_timeout
+          deadline = Legion::Extensions::Llm::Connection::StreamIdleDeadline.new(timeout: idle_timeout)
+          request.options.context = (request.options.context || {}).merge(
+            llm_stream_idle_deadline: deadline, llm_stream_idle_callback: deadline.method(:call).to_proc
+          )
         end
 
         def setup_logging(faraday)
@@ -131,8 +153,10 @@ module Legion
           # Prefer typhoeus (libcurl) over net_http to avoid Ruby 4.0 + net-http-0.9.1 SSL issues
           begin
             require 'faraday/typhoeus'
-            faraday.adapter :typhoeus
-          rescue LoadError
+            require 'legion/extensions/llm/connection/typhoeus'
+            faraday.adapter Legion::Extensions::Llm::Connection::Typhoeus
+          rescue LoadError => e
+            log.debug { "libcurl adapter unavailable; using net-http: #{e.message}" }
             faraday.adapter :net_http
           end
           faraday.use :llm_errors, provider: @provider
