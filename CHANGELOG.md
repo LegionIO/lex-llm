@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.19 - 2026-12-30
+
+- Resolve the same extension-owned timeout defaults for supported Provider Hash configurations, including minimal base-URL configurations, before constructing the HTTP connection. Preserve explicit Hash overrides, unrelated keys and configured zero retries for both synchronous and streaming calls.
+
 ## 0.8.18 - 2026-12-30
 
 - Restore the supported Provider chat, streaming and completion signatures by withdrawing the unshipped `submit_once` API, exact-handle declarations and signed retry-policy extension from the draft 0.8.15/0.8.16 work. The obsolete fleet field now refuses before publication or execution instead of silently losing its requested constraint.

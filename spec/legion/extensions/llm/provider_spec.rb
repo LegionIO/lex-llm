@@ -62,6 +62,89 @@ RSpec.describe Legion::Extensions::Llm::Provider do
     end
   end
 
+  describe 'Hash config HTTP execution' do
+    let(:provider) do
+      klass = Class.new(described_class) do
+        include Legion::Extensions::Llm::Provider::OpenAICompatible
+
+        def api_base = config.base_url
+      end
+      klass.new(options)
+    end
+    let(:options) { { base_url: 'https://hash-config.invalid' }.freeze }
+    let(:messages) { [Legion::Extensions::Llm::Canonical::Message.build(role: :user, content: 'hello')] }
+    let(:requests) { [] }
+    let(:stubs) do
+      Faraday::Adapter::Test::Stubs.new do |stub|
+        stub.post('/v1/chat/completions') do |env|
+          requests << { open_timeout: env.request.open_timeout, timeout: env.request.timeout, read_timeout: env.request.read_timeout }
+          headers = { 'content-type' => 'application/json' }
+          if env.request.on_data
+            body = { model: 'selected', choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }
+            env.status = 200
+            env.response_headers = headers
+            wire = "data: #{Legion::JSON.dump(body)}\n\ndata: [DONE]\n\n"
+            env.request.on_data.call(wire, wire.bytesize, env)
+            [200, headers, '']
+          else
+            body = { model: 'selected', choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] }
+            [200, headers, Legion::JSON.dump(body)]
+          end
+        end
+      end
+    end
+
+    around do |example|
+      original = Legion::Settings.loader.settings[:extensions]
+      Legion::Settings.loader.settings[:extensions] = {
+        llm: Legion::Extensions::Llm.default_settings.merge(request_timeout: 90, open_timeout: 7, stream_idle_timeout: 45)
+      }
+      example.run
+    ensure
+      Legion::Settings.loader.settings[:extensions] = original
+    end
+
+    before { provider.connection.connection.builder.adapter :test, stubs }
+    after { provider.disconnect }
+
+    it 'executes ordinary sync and streaming calls from the actual minimal base_url Hash shape' do
+      expect(provider.chat(messages, model: 'selected').text).to eq('ok')
+      chunks = []
+      provider.stream_chat(messages, model: 'selected') { |chunk| chunks << chunk }
+
+      defaults = Legion::Extensions::Llm::Configuration.new
+      expect(chunks.count(&:done?)).to eq(1)
+      expect(requests).to eq([
+                               { open_timeout: defaults.open_timeout, timeout: defaults.request_timeout, read_timeout: nil },
+                               { open_timeout: defaults.open_timeout, timeout: nil, read_timeout: defaults.stream_idle_timeout }
+                             ])
+      expect(options).to eq(base_url: 'https://hash-config.invalid')
+    end
+
+    context 'with explicit timeout overrides and zero retries' do
+      let(:options) { { base_url: 'https://hash-config.invalid', request_timeout: 12, open_timeout: 2, stream_idle_timeout: 9, max_retries: 0 } }
+
+      it 'preserves overrides and sends each failing sync/stream request once' do
+        expect(provider.config.request_timeout).to eq(12)
+        expect(provider.config.open_timeout).to eq(2)
+        expect(provider.config.stream_idle_timeout).to eq(9)
+        expect(provider.config.max_retries).to eq(0)
+        failing = Faraday::Adapter::Test::Stubs.new do |stub|
+          stub.post('/v1/chat/completions') do |env|
+            requests << env.request.read_timeout
+            raise Faraday::TimeoutError, 'reply timeout'
+          end
+        end
+        provider.connection.connection.builder.adapter :test, failing
+        expect { provider.chat(messages, model: 'selected') }.to raise_error(Faraday::TimeoutError)
+        chunks = []
+        expect { provider.stream_chat(messages, model: 'selected') { |chunk| chunks << chunk } }.to raise_error(Faraday::TimeoutError)
+        expect(chunks).to all(be_a(Legion::Extensions::Llm::Canonical::Chunk))
+        expect(requests).to eq([nil, 9])
+      end
+    end
+  end
+
   describe '#readiness' do
     it 'returns non-live routing readiness metadata without calling provider endpoints' do
       provider_class = Class.new(described_class) do

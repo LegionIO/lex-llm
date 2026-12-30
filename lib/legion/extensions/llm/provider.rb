@@ -8,6 +8,10 @@ module Legion
       class HashConfig
         def initialize(hash)
           @data = hash.transform_keys(&:to_sym)
+          defaults = Legion::Extensions::Llm::Configuration.new
+          %i[request_timeout open_timeout stream_idle_timeout].each do |key|
+            @data[key] = defaults.public_send(key) unless @data.key?(key)
+          end
         end
 
         def to_h

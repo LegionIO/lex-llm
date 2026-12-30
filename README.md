@@ -552,9 +552,10 @@ does not mutate a caller's shared or frozen context. Each native Typhoeus retry
 starts a fresh idle window and byte counter.
 
 Timeout defaults are owned by `Legion::Extensions::Llm.default_settings` and
-read from the shared `extensions.llm` settings through Configuration. Explicit
-Configuration assignments remain supported. The deadline clock is the runtime
-monotonic clock, rather than a deployment setting.
+read from the shared `extensions.llm` settings through Configuration. Provider
+Hash inputs resolve those same timeout defaults before constructing a connection,
+while explicit Hash values and Configuration assignments remain supported. The
+deadline clock is the runtime monotonic clock, rather than a deployment setting.
 
 Automatic connection retries retain the configured `max_retries` policy. Set it
 to `0` before constructing a provider or Connection to disable HTTP retries for
