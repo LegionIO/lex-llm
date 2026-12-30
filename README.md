@@ -548,7 +548,8 @@ Streaming requests remove the total-transfer deadline on both Net::HTTP and
 Typhoeus. A progressing stream can exceed `request_timeout`; a stalled stream
 still fails. Typhoeus reports its idle callback abort as `Faraday::ConnectionFailed`,
 while Net::HTTP reports `Faraday::TimeoutError`. Request-local deadline state
-does not mutate a caller's shared or frozen context.
+does not mutate a caller's shared or frozen context. Each native Typhoeus retry
+starts a fresh idle window and byte counter.
 
 Automatic connection retries retain the configured behavior for ordinary calls.
 Pass `submit_once: true` through `chat`, `stream_chat`, or `Connection#post` to
