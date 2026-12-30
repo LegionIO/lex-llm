@@ -96,6 +96,10 @@ module Legion
             record = available_record!(snapshot, instance_key)
             operation = exact_operation(envelope)
             lane = exact_lane!(snapshot, record, envelope, operation)
+            if envelope.submit_once? && !lane.callable_handle.supports_transport_option?(operation: operation, option: :submit_once)
+              raise Legion::Extensions::Llm::Fleet::ContractError, "exact callable does not support submit_once for #{operation}"
+            end
+
             lease = registry.acquire(callable_handle: lane.callable_handle)
             begin
               params = exact_params(envelope)

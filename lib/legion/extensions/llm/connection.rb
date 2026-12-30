@@ -9,6 +9,25 @@ module Legion
 
         attr_reader :provider, :connection, :config
 
+        # One request owns its deadline state; adapter callbacks never share it.
+        class StreamIdleDeadline
+          def initialize(timeout:, clock:)
+            @timeout = timeout
+            @clock = clock
+            @last_bytes = 0
+            @last_progress_at = @clock.call
+          end
+
+          def call(_user_data, _download_total, downloaded, _upload_total, _uploaded)
+            now = @clock.call
+            if downloaded > @last_bytes
+              @last_bytes = downloaded
+              @last_progress_at = now
+            end
+            (now - @last_progress_at) > @timeout ? 1 : 0
+          end
+        end
+
         class << self
           include Legion::Logging::Helper
 
@@ -96,16 +115,7 @@ module Legion
           request.options.write_timeout ||= request.options.timeout
           request.options.timeout = nil
           request.options.read_timeout = idle_timeout
-          last_bytes = 0
-          last_progress_at = monotonic_time
-          idle_callback = lambda do |_user_data, _download_total, downloaded, _upload_total, _uploaded|
-            now = monotonic_time
-            if downloaded > last_bytes
-              last_bytes = downloaded
-              last_progress_at = now
-            end
-            (now - last_progress_at) > idle_timeout ? 1 : 0
-          end
+          idle_callback = Legion::Extensions::Llm::Connection::StreamIdleDeadline.new(timeout: idle_timeout, clock: method(:monotonic_time)).method(:call).to_proc
           request.options.context = (request.options.context || {}).merge(llm_stream_idle_callback: idle_callback)
         end
 
@@ -170,7 +180,7 @@ module Legion
           # Prefer typhoeus (libcurl) over net_http to avoid Ruby 4.0 + net-http-0.9.1 SSL issues
           begin
             require 'faraday/typhoeus'
-            require_relative 'connection/typhoeus'
+            require 'legion/extensions/llm/connection/typhoeus'
             faraday.adapter Legion::Extensions::Llm::Connection::Typhoeus
           rescue LoadError => e
             log.debug { "libcurl adapter unavailable; using net-http: #{e.message}" }

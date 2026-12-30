@@ -3,7 +3,7 @@
 module Legion
   module Extensions
     module Llm
-      VERSION = '0.8.15'
+      VERSION = '0.8.16'
     end
   end
 end

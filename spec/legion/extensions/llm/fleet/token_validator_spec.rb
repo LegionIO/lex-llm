@@ -91,7 +91,7 @@ RSpec.describe Legion::Extensions::Llm::Fleet::TokenValidator do
 
   %i[
     request_id correlation_id idempotency_key operation provider provider_instance model reply_to
-    timeout_seconds expires_at
+    timeout_seconds expires_at submit_once
   ].each do |claim|
     it "rejects envelope claim mismatch for #{claim}" do
       value = claim == :expires_at ? (Time.now.utc + 120).iso8601 : 'different'
@@ -100,6 +100,14 @@ RSpec.describe Legion::Extensions::Llm::Fleet::TokenValidator do
       expect do
         validate_token
       end.to raise_error(Legion::Extensions::Llm::Fleet::TokenError, /#{claim} claim mismatch/)
+    end
+  end
+
+  [false, nil].each do |value|
+    it "rejects a changed or removed signed submit_once value #{value.inspect}" do
+      envelope[:submit_once] = true
+      allow(Legion::Crypt::JWT).to receive(:verify).and_return(claims.merge(submit_once: value))
+      expect { validate_token }.to raise_error(Legion::Extensions::Llm::Fleet::TokenError, /submit_once claim mismatch/)
     end
   end
 

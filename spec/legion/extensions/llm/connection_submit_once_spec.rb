@@ -16,6 +16,8 @@ RSpec.describe Legion::Extensions::Llm::Connection do
     instance_double(
       Legion::Extensions::Llm::Configuration,
       request_timeout: 300,
+      open_timeout: 5,
+      stream_idle_timeout: 300,
       max_retries: 3,
       retry_interval: 0,
       retry_interval_randomness: 0,

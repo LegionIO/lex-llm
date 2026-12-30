@@ -4,6 +4,7 @@ require 'spec_helper'
 require 'legion/extensions/llm/fleet/worker_execution'
 require 'legion/extensions/llm/fleet/provider_responder'
 require 'legion/transport'
+require 'legion/crypt'
 require 'support/ssot_registry_helpers'
 
 RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/DescribeClass
@@ -11,13 +12,17 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
 
   def key = instance_key(family: 'fleet_once', instance: 'primary')
 
+  let(:transport_options) { { chat: [:submit_once], stream_chat: [:submit_once] } }
+
   let(:provider) do
-    Class.new(Legion::Extensions::Llm::Provider) do
+    klass = Class.new(Legion::Extensions::Llm::Provider) do
       include Legion::Extensions::Llm::Provider::OpenAICompatible
 
       def self.slug = 'fleet_once'
       def api_base = 'https://provider.example'
-    end.new(Legion::Extensions::Llm.config)
+    end
+    klass.const_set(:TRANSPORT_OPTIONS, transport_options)
+    klass.new(Legion::Extensions::Llm.config)
   end
 
   let(:messages) { [Legion::Extensions::Llm::Canonical::Message.build(role: :user, content: 'Once.')] }
@@ -35,7 +40,7 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
   around do |example|
     original = Legion::Settings[:extensions]
     Legion::Settings.loader.settings[:extensions] = Legion::Extensions::Llm::Utils.deep_merge(
-      original || {}, { llm: { fleet: { responder: { require_auth: false, require_policy: false, require_idempotency: false } } } }
+      original || {}, { llm: { fleet: { responder: { require_auth: true, require_policy: false, require_idempotency: true } } } }
     )
     example.run
   ensure
@@ -45,6 +50,9 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
 
   before do
     Legion::Extensions::Llm::Inventory::Registry.reset!
+    Legion::Extensions::Llm::Fleet::TokenValidator.reset_replay_cache!
+    Legion::Extensions::Llm::Fleet::WorkerExecution.reset_idempotency_cache!
+    allow(Legion::Crypt).to receive(:cluster_secret).and_return('fleet-test-signing-key')
     claim_and_activate(key: key, callable: provider, coordinator: probe_coordinator(key),
                        model: 'deployment', supported: %i[chat stream_chat])
     provider.connection.connection.builder.adapter :test, stubs
@@ -67,7 +75,7 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
   describe 'WorkerExecution propagates submit_once to callable' do
     it 'passes submit_once: true through to the provider without reaching the wire payload' do
       wire = wire_envelope(operation: :chat, submit_once: true)
-      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: wire, registry: registry)
+      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: sign_envelope(wire), registry: registry)
 
       expect(response.text).to eq('done')
       expect(captured.size).to eq(1)
@@ -77,12 +85,12 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
 
     it 'does not inject submit_once when envelope omits it' do
       wire = wire_envelope(operation: :chat, submit_once: false)
-      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: wire, registry: registry)
+      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: sign_envelope(wire), registry: registry)
 
       expect(response.text).to eq('done')
     end
 
-    it 'does not forward submit_once to unrelated operation callables' do
+    it 'refuses submit_once on embed before invoking an unrelated operation' do
       embed_callable = Class.new do
         def chat(_messages, model:, **_rest)
           Legion::Extensions::Llm::Canonical::Response.build(text: 'ok', model: model, stop_reason: :end_turn)
@@ -108,8 +116,50 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
       }
       embed_wire = Legion::JSON.load(Legion::JSON.dump(embed_wire))
 
-      result = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: embed_wire, registry: registry)
-      expect(result).to be_a(Hash)
+      allow(embed_callable).to receive(:embed).and_call_original
+      expect do
+        Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: sign_envelope(embed_wire), registry: registry)
+      end.to raise_error(Legion::Extensions::Llm::Fleet::ContractError, /does not support submit_once/)
+      expect(embed_callable).not_to have_received(:embed)
+      expect(captured).to be_empty
+    end
+  end
+
+  describe 'exact support and native controls' do
+    it 'refuses an undeclared chat binding before HTTP and permits an ordinary issuer' do
+      unsupported_key = instance_key(family: 'fleet_once', instance: 'unsupported')
+      undeclared = Class.new(provider.class).new(Legion::Extensions::Llm.config)
+      undeclared.connection.connection.builder.adapter :test, stubs
+      claim_and_activate(key: unsupported_key, callable: undeclared, coordinator: probe_coordinator(unsupported_key),
+                         model: 'deployment', supported: %i[chat])
+      wire = wire_envelope(operation: :chat).except(:signed_token).merge(
+        provider_instance: unsupported_key.instance_id,
+        offering_id: registry.snapshot.lanes_for(instance_key: unsupported_key).first.lane_id
+      )
+      expect do
+        Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: sign_envelope(wire.merge(submit_once: true)), registry: registry)
+      end.to raise_error(Legion::Extensions::Llm::Fleet::ContractError)
+      expect(captured).to be_empty
+      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: sign_envelope(wire), registry: registry)
+      expect(response.text).to eq('done')
+    end
+
+    it 'retains configured policy refusal before submission' do
+      Legion::Settings.loader.settings[:extensions][:llm][:fleet][:responder][:require_policy] = true
+      expect do
+        Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: wire_envelope(operation: :chat, submit_once: true), registry: registry)
+      end.to raise_error(Legion::Extensions::Llm::Fleet::WorkerExecution::PolicyError, /no policy engine/)
+      expect(captured).to be_empty
+    end
+
+    [false, nil].each do |changed|
+      it "rejects changing signed true to #{changed.inspect} before HTTP" do
+        wire = wire_envelope(operation: :chat, submit_once: true).merge(submit_once: changed)
+        expect do
+          Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: wire, registry: registry)
+        end.to raise_error(Legion::Extensions::Llm::Fleet::WorkerExecution::PolicyError, /submit_once claim mismatch/)
+        expect(captured).to be_empty
+      end
     end
   end
 
@@ -151,7 +201,7 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
       }
       wire = Legion::JSON.load(Legion::JSON.dump(wire))
 
-      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: wire, registry: registry)
+      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: sign_envelope(wire), registry: registry)
 
       expect(response.routing[:model_revision]).to eq('sha256:abc123def456')
       expect(response.routing[:existing]).to be(true)
@@ -159,13 +209,49 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
 
     it 'does not attach model_revision when evidence is unknown' do
       wire = wire_envelope(operation: :chat)
-      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: wire, registry: registry)
+      response = Legion::Extensions::Llm::Fleet::WorkerExecution.call(envelope: sign_envelope(wire), registry: registry)
 
       expect(response.routing).not_to have_key(:model_revision)
     end
   end
 
   describe 'ProviderResponder marks submit_once errors as non-retryable' do
+    it 'keeps a real authenticated lost reply to one POST without requeue' do
+      publications = capture_fleet_publications
+      channel = instance_double(Bunny::Channel, reject: true, ack: true)
+      delivery = instance_double(Bunny::DeliveryInfo, channel: channel, delivery_tag: 44)
+      provider.connection.connection.builder.adapter(:test, Faraday::Adapter::Test::Stubs.new do |stub|
+        stub.post('/v1/chat/completions') do |env|
+          captured << env.body
+          raise Faraday::TimeoutError, 'reply lost after submission'
+        end
+      end)
+      expect do
+        Legion::Extensions::Llm::Fleet::ProviderResponder.call(
+          payload: full_fleet_payload(submit_once: true), provider_family: key.provider_family,
+          registry: registry, delivery: delivery
+        )
+      end.to raise_error(Faraday::TimeoutError)
+      expect(captured.size).to eq(1)
+      expect(publications.last).to include(retryable: false)
+      expect(channel).to have_received(:reject).with(44, false)
+    end
+
+    context 'with an unsupported exact chat binding' do
+      let(:transport_options) { {} }
+
+      it 'publishes a nonretryable contract error without HTTP' do
+        publications = capture_fleet_publications
+        expect do
+          Legion::Extensions::Llm::Fleet::ProviderResponder.call(
+            payload: full_fleet_payload(submit_once: true), provider_family: key.provider_family, registry: registry
+          )
+        end.to raise_error(Legion::Extensions::Llm::Fleet::ContractError)
+        expect(captured).to be_empty
+        expect(publications.last).to include(retryable: false)
+      end
+    end
+
     it 'publishes retryable: false when submit_once is true even for transient errors' do
       publications = capture_fleet_publications
       channel = instance_double(Bunny::Channel, reject: true, ack: true)
@@ -219,19 +305,33 @@ RSpec.describe 'Fleet submit_once transport control' do # rubocop:disable RSpec/
       params: { messages: messages }
     }
     base[:submit_once] = true if submit_once
-    Legion::JSON.load(Legion::JSON.dump(base))
+    sign_envelope(Legion::JSON.load(Legion::JSON.dump(base)))
+  end
+
+  def sign_envelope(wire)
+    return wire if wire[:signed_token]
+
+    wire = {
+      request_id: 'request-once', correlation_id: 'correlation-once', idempotency_key: 'idempotency-once',
+      reply_to: 'reply.queue', timeout_seconds: 30, expires_at: (Time.now.utc + 60).iso8601,
+      execution_contract: Legion::Extensions::Llm::Fleet::Protocol::EXACT_EXECUTION_CONTRACT
+    }.merge(wire)
+    claims = wire.merge(aud: 'lex-llm-fleet-worker', nbf: Time.now.to_i - 1)
+    wire.merge(signed_token: Legion::Crypt::JWT.issue(
+      claims, signing_key: 'fleet-test-signing-key', algorithm: 'HS256', ttl: 60, issuer: 'legion-llm'
+    ))
   end
 
   def full_fleet_payload(submit_once:)
     protocol = Legion::Extensions::Llm::Fleet::Protocol
-    base = wire_envelope(operation: :chat, submit_once: submit_once).merge(
+    base = wire_envelope(operation: :chat, submit_once: submit_once).except(:signed_token).merge(
       request_id: "req-so-#{submit_once}", correlation_id: 'corr-so', idempotency_key: "idem-so-#{submit_once}",
-      reply_to: 'reply.queue', message_context: {}, caller: {}, trace_context: {}, signed_token: 'unused',
+      reply_to: 'reply.queue', message_context: {}, caller: {}, trace_context: {},
       timeout_seconds: 30, expires_at: (Time.now.utc + 30).iso8601,
       protocol_version: protocol::VERSION,
       execution_contract: protocol::EXACT_EXECUTION_CONTRACT
     )
-    Legion::JSON.dump(base)
+    Legion::JSON.dump(sign_envelope(base))
   end
 
   def capture_fleet_publications

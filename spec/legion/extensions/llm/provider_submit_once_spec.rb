@@ -79,6 +79,7 @@ RSpec.describe 'Provider submit_once transport control' do # rubocop:disable RSp
       install_success_stubs(provider)
 
       response = provider.chat(messages, model: 'selected', submit_once: true)
+      expect(response).to be_a(Legion::Extensions::Llm::Canonical::Response)
       expect(response.text).to eq('OK')
       expect(submission_count.size).to eq(1)
     end
@@ -110,6 +111,8 @@ RSpec.describe 'Provider submit_once transport control' do # rubocop:disable RSp
 
       chunks = []
       provider.stream_chat(messages, model: 'selected', submit_once: true) { |c| chunks << c }
+      expect(chunks).to all(be_a(Legion::Extensions::Llm::Canonical::Chunk))
+      expect(chunks.count(&:done?)).to eq(1)
       expect(submission_count.size).to eq(1)
     end
   end

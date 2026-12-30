@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.16 - 2026-12-30
+
+- Capture each exact callable's declared single-submission transport support; refuse unsupported fleet operations before acquiring or submitting, while preserving configured retries for ordinary calls.
+- Replace the streaming deadline closure with request-owned callback state and retain independent connect and streaming idle limits.
+
 ## 0.8.15 - 2026-12-28
 
 - Carry a signed single-submission constraint through fleet chat and streaming, disable transport retries and requeue for those calls, and keep the flag out of the provider payload.
@@ -23,7 +28,7 @@
 - Separate connection establishment from request duration with a five-second `open_timeout`.
 - Bound streamed responses by `stream_idle_timeout` rather than total transfer duration, preserving progressing streams in Net::HTTP and Typhoeus.
 - Use libcurl's five-argument transfer callback contract and independent request-local deadline state, including shared or frozen caller contexts.
-- Stop automatic connection-level generation POST retries while retaining idempotent-method retries.
+- Bound generation retries per request with `submit_once: true`; ordinary calls retain configured retries.
 
 ### Dependencies
 - Require Faraday's Typhoeus adapter 2.0 and Typhoeus 1.8 for the native request extension point and corrected Ethon transfer callback ABI.

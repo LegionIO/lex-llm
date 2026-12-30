@@ -550,9 +550,19 @@ still fails. Typhoeus reports its idle callback abort as `Faraday::ConnectionFai
 while Net::HTTP reports `Faraday::TimeoutError`. Request-local deadline state
 does not mutate a caller's shared or frozen context.
 
-Automatic connection retries apply only to idempotent HTTP methods. Generation
-POSTs are not replayed after timeouts or provider errors; cross-lane failover
-belongs to the caller's router.
+Automatic connection retries retain the configured behavior for ordinary calls.
+Pass `submit_once: true` through `chat`, `stream_chat`, or `Connection#post` to
+prevent a lost reply from triggering another submission. Omitted or false keeps
+normal retries. This transport option never enters Canonical parameters or the
+provider JSON payload.
+
+Fleet workers require the selected callable class's own `TRANSPORT_OPTIONS`
+declaration, such as `{ chat: [:submit_once], stream_chat: [:submit_once] }`,
+before executing an envelope with true. Each handle captures an immutable copy
+at claim time. Declare support only after verifying every actual sync/stream
+override through Connection; accepting the keyword alone is insufficient.
+Undeclared adapters remain available for ordinary requests, and unsupported
+single-submission operations fail before provider execution.
 
 
 ### TLS verification and custom certificate authorities

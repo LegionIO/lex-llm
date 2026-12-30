@@ -15,6 +15,19 @@ module Legion
           count_tokens: [%i[keyreq messages], %i[keyreq model], %i[key params]]
         }.freeze
 
+        # A callable class may declare its own TRANSPORT_OPTIONS Hash, e.g.
+        # { chat: [:submit_once], stream_chat: [:submit_once] }. Each exact handle
+        # captures the declaration at claim time; inherited declarations do not
+        # attest a subclass's custom transport hooks. Only these operations and
+        # this option are supported. A declaration attests the entire callable ->
+        # Provider -> actual sync/stream hook -> Connection path, not merely a
+        # keyword accepted at the callable. Adapters must verify their overrides.
+        # submit_once: true is a transport control outside Canonical::Params and
+        # provider JSON. Omitted/false preserves configured retries. The existing
+        # chat(messages, model:, ...), stream_chat(messages, model:, ..., &),
+        # Provider#complete and Connection#post(url, payload, submit_once: false, &)
+        # signatures remain supported.
+
         # H3: the tools half of the dispatch boundary contract. A non-empty
         # `tools:` value must be Hash<name, Canonical::ToolDefinition>; the
         # base funnel enforces it once (08 F2) and non-canonical tool values
