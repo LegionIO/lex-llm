@@ -14,8 +14,13 @@ module Legion
           def initialize(timeout:, clock:)
             @timeout = timeout
             @clock = clock
+            reset!
+          end
+
+          def reset!
             @last_bytes = 0
             @last_progress_at = @clock.call
+            self
           end
 
           def call(_user_data, _download_total, downloaded, _upload_total, _uploaded)
@@ -115,8 +120,10 @@ module Legion
           request.options.write_timeout ||= request.options.timeout
           request.options.timeout = nil
           request.options.read_timeout = idle_timeout
-          idle_callback = Legion::Extensions::Llm::Connection::StreamIdleDeadline.new(timeout: idle_timeout, clock: method(:monotonic_time)).method(:call).to_proc
-          request.options.context = (request.options.context || {}).merge(llm_stream_idle_callback: idle_callback)
+          deadline = Legion::Extensions::Llm::Connection::StreamIdleDeadline.new(timeout: idle_timeout, clock: method(:monotonic_time))
+          request.options.context = (request.options.context || {}).merge(
+            llm_stream_idle_deadline: deadline, llm_stream_idle_callback: deadline.method(:call).to_proc
+          )
         end
 
         def monotonic_time

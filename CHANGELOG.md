@@ -3,7 +3,7 @@
 ## 0.8.16 - 2026-12-30
 
 - Capture each exact callable's declared single-submission transport support; refuse unsupported fleet operations before acquiring or submitting, while preserving configured retries for ordinary calls.
-- Replace the streaming deadline closure with request-owned callback state and retain independent connect and streaming idle limits.
+- Replace the streaming deadline closure with request-owned callback state, refresh the idle window for each native retry, and retain independent connect and streaming idle limits.
 
 ## 0.8.15 - 2026-12-28
 

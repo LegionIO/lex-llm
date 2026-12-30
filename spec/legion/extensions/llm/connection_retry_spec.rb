@@ -71,7 +71,7 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       client = described_class.new(provider, config)
       request = client.connection.build_request(:post)
       request.options.on_data = proc {}
-      allow(client).to receive(:monotonic_time).and_return(0, 1, 301, 602)
+      allow(client).to receive(:monotonic_time).and_return(0, 0, 1, 301, 602)
       client.send(:setup_stream_timeout, request)
 
       env = Faraday::Env.from(
@@ -89,6 +89,22 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       expect(callback.call(nil, 0, 1, 0, 0)).to eq(0)
       expect(callback.call(nil, 0, 2, 0, 0)).to eq(0)
       expect(callback.call(nil, 0, 2, 0, 0)).to eq(1)
+    end
+
+    it 'gives each retried native transfer a fresh idle window' do
+      client = described_class.new(provider, config)
+      request = client.connection.build_request(:post)
+      request.options.on_data = proc {}
+      allow(client).to receive(:monotonic_time).and_return(0, 0, 301, 302, 303)
+      client.send(:setup_stream_timeout, request)
+      env = Faraday::Env.from(method: :post, url: URI('http://127.0.0.1/stream'),
+                              request: request.options, request_headers: {}, ssl: {})
+      adapter = Legion::Extensions::Llm::Connection::Typhoeus.new
+      first = adapter.send(:typhoeus_request, env)
+      expect(first.options[:xferinfofunction].call(nil, 0, 0, 0, 0)).to eq(1)
+
+      retried = adapter.send(:typhoeus_request, env)
+      expect(retried.options[:xferinfofunction].call(nil, 0, 0, 0, 0)).to eq(0)
     end
 
     it 'keeps independent idle deadlines when requests inherit the same frozen context' do
