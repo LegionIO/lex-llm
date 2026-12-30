@@ -87,32 +87,33 @@ module Legion
             response = response_with_stream_error_body(response)
             message = provider&.parse_error(response)
 
-            case response.status
-            when 200..399
-              message
+            return message if (200..399).cover?(response.status)
+
+            raise error_for(status: response.status, response: response, message: message)
+          end
+
+          def error_for(status:, response: nil, message: nil, **)
+            return Legion::Extensions::Llm::ContextLengthExceededError.new(response, message || 'Context length exceeded') if [400, 429].include?(status) && context_length_exceeded?(message)
+
+            case status
             when 400
-              raise ContextLengthExceededError.new(response, message || 'Context length exceeded') if context_length_exceeded?(message)
-
-              raise BadRequestError.new(response, message || 'Invalid request - please check your input')
+              Legion::Extensions::Llm::BadRequestError.new(response, message || 'Invalid request - please check your input')
             when 401
-              raise UnauthorizedError.new(response, message || 'Invalid API key - check your credentials')
+              Legion::Extensions::Llm::UnauthorizedError.new(response, message || 'Invalid API key - check your credentials')
             when 402
-              raise PaymentRequiredError.new(response, message || 'Payment required - please top up your account')
+              Legion::Extensions::Llm::PaymentRequiredError.new(response, message || 'Payment required - please top up your account')
             when 403
-              raise ForbiddenError.new(response,
-                                       message || 'Forbidden - you do not have permission to access this resource')
+              Legion::Extensions::Llm::ForbiddenError.new(response, message || 'Forbidden - you do not have permission to access this resource')
             when 429
-              raise ContextLengthExceededError.new(response, message || 'Context length exceeded') if context_length_exceeded?(message)
-
-              raise RateLimitError.new(response, message || 'Rate limit exceeded - please wait a moment')
+              Legion::Extensions::Llm::RateLimitError.new(response, message || 'Rate limit exceeded - please wait a moment')
             when 500
-              raise ServerError.new(response, message || 'API server error - please try again')
+              Legion::Extensions::Llm::ServerError.new(response, message || 'API server error - please try again')
             when 502..504
-              raise ServiceUnavailableError.new(response, message || 'API server unavailable - please try again later')
+              Legion::Extensions::Llm::ServiceUnavailableError.new(response, message || 'API server unavailable - please try again later')
             when 529
-              raise OverloadedError.new(response, message || 'Service overloaded - please try again later')
+              Legion::Extensions::Llm::OverloadedError.new(response, message || 'Service overloaded - please try again later')
             else
-              raise Error.new(response, message || 'An unknown error occurred')
+              Legion::Extensions::Llm::Error.new(response, message || 'An unknown error occurred')
             end
           end
 
