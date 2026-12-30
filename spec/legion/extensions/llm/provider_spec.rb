@@ -116,7 +116,7 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       expect(chunks.count(&:done?)).to eq(1)
       expect(requests).to eq([
                                { open_timeout: defaults.open_timeout, timeout: defaults.request_timeout, read_timeout: nil },
-                               { open_timeout: defaults.open_timeout, timeout: nil, read_timeout: defaults.stream_idle_timeout }
+                               { open_timeout: defaults.open_timeout, timeout: defaults.request_timeout, read_timeout: defaults.stream_idle_timeout }
                              ])
       expect(options).to eq(base_url: 'https://hash-config.invalid')
     end
@@ -141,6 +141,19 @@ RSpec.describe Legion::Extensions::Llm::Provider do
         expect { provider.stream_chat(messages, model: 'selected') { |chunk| chunks << chunk } }.to raise_error(Faraday::TimeoutError)
         expect(chunks).to all(be_a(Legion::Extensions::Llm::Canonical::Chunk))
         expect(requests).to eq([nil, 9])
+      end
+    end
+
+    context 'with an explicitly invalid nil streaming timeout' do
+      let(:options) { { base_url: 'https://hash-config.invalid', stream_idle_timeout: nil, max_retries: 0 } }
+
+      it 'keeps ordinary sync working and refuses the stream before its HTTP submission' do
+        expect(provider.chat(messages, model: 'selected').text).to eq('ok')
+        chunks = []
+        expect { provider.stream_chat(messages, model: 'selected') { |chunk| chunks << chunk } }
+          .to raise_error(ArgumentError, /stream_idle_timeout must be a positive finite number/)
+        expect(chunks).to all(be_a(Legion::Extensions::Llm::Canonical::Chunk))
+        expect(requests.size).to eq(1)
       end
     end
   end

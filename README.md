@@ -549,10 +549,13 @@ Typhoeus. A progressing stream can exceed `request_timeout`; a stalled stream
 still fails. Typhoeus reports its idle callback abort as `Faraday::ConnectionFailed`,
 while Net::HTTP reports `Faraday::TimeoutError`. Request-local deadline state
 does not mutate a caller's shared or frozen context. Each native Typhoeus retry
-starts a fresh idle window and byte counter.
+starts a fresh idle window and byte counter. Faraday retains its configured
+timeout values; the stream-aware native Typhoeus adapter removes only libcurl's
+total-transfer timeout while retaining the configured connect and idle limits.
 
-Timeout defaults are owned by `Legion::Extensions::Llm.default_settings` and
-read from the shared `extensions.llm` settings through Configuration. Provider
+Timeout defaults are owned by `Legion::Extensions::Llm.default_settings`,
+registered through native Settings when lex-llm loads, and read directly from
+`extensions.llm` through Configuration. Provider
 Hash inputs resolve those same timeout defaults before constructing a connection,
 while explicit Hash values and Configuration assignments remain supported. The
 deadline clock is the runtime monotonic clock, rather than a deployment setting.

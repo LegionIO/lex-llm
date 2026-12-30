@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.20 - 2026-12-30
+
+- Register extension defaults once through the native Settings load boundary and read configured timeout values directly, removing Configuration's constructor-time fallback merge. Preserve standalone/Hash callers and explicit overrides.
+- Keep configured Faraday stream timeout values visible; remove only libcurl's native total-transfer limit for streaming while retaining the configured connect/read limits and fresh idle window for each retry.
+
 ## 0.8.19 - 2026-12-30
 
 - Resolve the same extension-owned timeout defaults for supported Provider Hash configurations, including minimal base-URL configurations, before constructing the HTTP connection. Preserve explicit Hash overrides, unrelated keys and configured zero retries for both synchronous and streaming calls.

@@ -48,8 +48,21 @@ RSpec.describe Legion::Extensions::Llm::Configuration do
       Legion::Settings.loader.settings[:extensions] = original
     end
 
+    it 'registers extension defaults once through native Settings at entrypoint load' do
+      defaults = Legion::Settings.loader.merged_modules[:extensions][:llm]
+      expect(defaults).to include(request_timeout: 300, open_timeout: 5, stream_idle_timeout: 300)
+    end
+
+    it 'reads already registered values without registering or merging defaults during construction' do
+      allow(Legion::Settings).to receive(:merge_settings).and_call_original
+      described_class.new
+      described_class.new
+      expect(Legion::Settings).not_to have_received(:merge_settings)
+    end
+
     it 'uses extension-owned defaults and preserves configured timeout values' do
       Legion::Settings.loader.settings[:extensions] = { llm: { open_timeout: 7, stream_idle_timeout: 45, log_level: :debug } }
+      Legion::Settings.merge_settings(:extensions, { llm: Legion::Extensions::Llm.default_settings })
       configured = described_class.new
       expect(configured.request_timeout).to eq(Legion::Extensions::Llm.default_settings[:request_timeout])
       expect(configured.open_timeout).to eq(7)

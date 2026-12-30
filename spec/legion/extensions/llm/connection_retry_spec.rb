@@ -43,7 +43,7 @@ RSpec.describe Legion::Extensions::Llm::Connection do
 
       client.send(:setup_stream_timeout, request)
 
-      expect(request.options.timeout).to be_nil
+      expect(request.options.timeout).to eq(config.request_timeout)
       expect(request.options.read_timeout).to eq(300)
       expect(request.options.context[:llm_stream_idle_callback]).to be_a(Proc)
     end
@@ -89,6 +89,34 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       expect(callback.call(nil, 0, 1, 0, 0)).to eq(0)
       expect(callback.call(nil, 0, 2, 0, 0)).to eq(0)
       expect(callback.call(nil, 0, 2, 0, 0)).to eq(1)
+    end
+
+    it 'keeps configured Faraday timeouts while removing only the native streaming total limit' do
+      client = described_class.new(provider, config)
+      request = client.connection.build_request(:post)
+      request.options.on_data = proc {}
+      client.send(:setup_stream_timeout, request)
+      env = Faraday::Env.from(method: :post, url: URI('http://127.0.0.1/stream'),
+                              request: request.options, request_headers: {}, ssl: {})
+      adapter = Legion::Extensions::Llm::Connection::Typhoeus.new(nil, timeout: 1, timeout_ms: 1000)
+      native = adapter.send(:request, env)
+      expect(request.options.timeout).to eq(30)
+      expect(request.options.read_timeout).to eq(300)
+      expect(native.options).not_to have_key(:timeout)
+      expect(native.options).not_to have_key(:timeout_ms)
+      expect(native.options[:connecttimeout_ms]).to eq(5000)
+
+      ordinary_request = client.connection.build_request(:get)
+      ordinary_env = Faraday::Env.from(method: :get, url: URI('http://127.0.0.1/status'),
+                                       request: ordinary_request.options, request_headers: {}, ssl: {})
+      ordinary = adapter.send(:request, ordinary_env)
+      expect(ordinary.options[:timeout_ms]).to eq(30_000)
+
+      raw_stream = client.connection.build_request(:get)
+      raw_stream.options.on_data = proc {}
+      raw_env = Faraday::Env.from(method: :get, url: URI('http://127.0.0.1/raw-stream'),
+                                  request: raw_stream.options, request_headers: {}, ssl: {})
+      expect(adapter.send(:request, raw_env).options[:timeout_ms]).to eq(30_000)
     end
 
     it 'gives each retried native transfer a fresh idle window' do

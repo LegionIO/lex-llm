@@ -91,11 +91,10 @@ module Legion
           idle_timeout = @config.stream_idle_timeout
           raise ArgumentError, 'stream_idle_timeout must be a positive finite number' unless idle_timeout.is_a?(Numeric) && idle_timeout.positive? && idle_timeout.finite?
 
-          # Net::HTTP bounds each read; libcurl receives the same request-local
-          # maximum-gap policy through its progress callback. Neither adapter
-          # receives a total-transfer deadline for a streaming request.
+          # Keep configured Faraday timeout values. Net::HTTP uses the explicit
+          # per-read bound; our Typhoeus adapter removes only libcurl's total
+          # transfer limit and enforces this idle policy with its callback.
           request.options.write_timeout ||= request.options.timeout
-          request.options.timeout = nil
           request.options.read_timeout = idle_timeout
           deadline = Legion::Extensions::Llm::Connection::StreamIdleDeadline.new(timeout: idle_timeout)
           request.options.context = (request.options.context || {}).merge(

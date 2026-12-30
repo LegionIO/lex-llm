@@ -8,6 +8,14 @@ module Legion
         class Typhoeus < Faraday::Adapter::Typhoeus
           private
 
+          def configure_timeout(request, env)
+            super
+            return unless env[:request].on_data && env[:request].context&.[](:llm_stream_idle_callback)
+
+            request.options.delete(:timeout)
+            request.options.delete(:timeout_ms)
+          end
+
           def typhoeus_request(env)
             super.tap do |request|
               callback = env[:request].context&.[](:llm_stream_idle_callback)
