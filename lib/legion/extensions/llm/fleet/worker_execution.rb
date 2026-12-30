@@ -96,15 +96,12 @@ module Legion
             record = available_record!(snapshot, instance_key)
             operation = exact_operation(envelope)
             lane = exact_lane!(snapshot, record, envelope, operation)
-            if envelope.submit_once? && !lane.callable_handle.supports_transport_option?(operation: operation, option: :submit_once)
-              raise Legion::Extensions::Llm::Fleet::ContractError, "exact callable does not support submit_once for #{operation}"
-            end
+            raise Legion::Extensions::Llm::Fleet::ContractError, 'submit_once is not supported; configure max_retries on the provider connection' if envelope.key?(:submit_once)
 
             lease = registry.acquire(callable_handle: lane.callable_handle)
             begin
               params = exact_params(envelope)
-              submit_once = envelope.submit_once?
-              response = dispatch_operation(lease.callable, operation, lane.model, params, submit_once: submit_once)
+              response = dispatch_operation(lease.callable, operation, lane.model, params)
               enrich_routing(response, lane: lane)
             ensure
               lease.release
@@ -205,17 +202,16 @@ module Legion
             raise Legion::Extensions::Llm::Fleet::ContractError, e.message, cause: e
           end
 
-          def dispatch_operation(callable, operation, model, params, submit_once: false)
+          def dispatch_operation(callable, operation, model, params)
             params = rehydrate_wire_controls(params: params) if %i[chat stream_chat count_tokens].include?(operation)
-            transport = submit_once == true ? { submit_once: true } : {}
 
             case operation
             when :chat
               callable.chat(rehydrate_wire_messages(require_param!(params, :messages, operation)), model: model,
-                                                                                                   **params.except(:messages), **transport)
+                                                                                                   **params.except(:messages))
             when :stream_chat
               callable.stream_chat(rehydrate_wire_messages(require_param!(params, :messages, operation)), model: model,
-                                                                                                          **params.except(:messages), **transport)
+                                                                                                          **params.except(:messages))
             when :count_tokens
               callable.count_tokens(messages: rehydrate_wire_messages(require_param!(params, :messages, operation)), model: model,
                                     **params.except(:messages))

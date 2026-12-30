@@ -78,7 +78,7 @@ RSpec.describe 'LLM fleet message envelopes' do
         :model, :params, :reply_to, :message_context, :caller, :trace_context, :signed_token,
         :timeout_seconds, :expires_at, :protocol_version, :execution_contract, :offering_id
       )
-      expect(described_class::LEGACY_FIELDS).to eq(%i[schema_version request_type fleet_correlation_id])
+      expect(described_class::LEGACY_FIELDS).to eq(%i[schema_version request_type fleet_correlation_id submit_once])
     end
   end
 
@@ -153,7 +153,7 @@ RSpec.describe 'LLM fleet message envelopes' do
     end
 
     it 'rejects legacy fleet envelope fields' do
-      %i[schema_version request_type fleet_correlation_id].each do |field|
+      protocol::LEGACY_FIELDS.each do |field|
         expect do
           described_class.new(**valid_request_options, field => 'legacy')
         end.to raise_error(ArgumentError, /#{field}/)
@@ -263,7 +263,7 @@ RSpec.describe 'LLM fleet message envelopes' do
     end
 
     it 'rejects legacy fleet envelope fields' do
-      %i[schema_version request_type fleet_correlation_id].each do |field|
+      protocol::LEGACY_FIELDS.each do |field|
         expect do
           described_class.new(**valid_response_options, field => 'legacy')
         end.to raise_error(ArgumentError, /#{field}/)

@@ -70,9 +70,9 @@ module Legion
         # The model_registry_file option is deleted with the Models catalog
         # (the second inventory) — the SSOT registry is the only inventory.
 
-        option :request_timeout, 300
-        option :open_timeout, 5
-        option :stream_idle_timeout, 300
+        option :request_timeout
+        option :open_timeout
+        option :stream_idle_timeout
         option :max_retries, 3
         option :retry_interval, 0.1
         option :retry_backoff_factor, 2
@@ -94,7 +94,10 @@ module Legion
         option :cache_control_prefix_tokens, 4
 
         def initialize
+          timeout_defaults = Legion::Extensions::Llm.default_settings.merge(Legion::Extensions::Llm.settings)
+                                                    .slice(:request_timeout, :open_timeout, :stream_idle_timeout)
           self.class.send(:defaults).each do |key, default|
+            default = timeout_defaults[key] if timeout_defaults.key?(key)
             value = default.respond_to?(:call) ? instance_exec(&default) : default
             public_send("#{key}=", value)
           end

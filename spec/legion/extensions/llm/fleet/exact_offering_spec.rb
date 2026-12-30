@@ -94,6 +94,33 @@ RSpec.describe Legion::Extensions::Llm::Fleet::ExactOffering do
       expect(handle_reference_count).to eq(0)
     end
 
+    it 'refuses the unshipped submit_once control before any callable acquires or executes' do
+      %w[chat stream_chat].each do |operation|
+        expect do
+          worker.call(envelope: exact_envelope(operation: operation, submit_once: true), registry: inventory::Registry)
+        end.to raise_error(Legion::Extensions::Llm::Fleet::ContractError, /submit_once is not supported/)
+      end
+      expect(recording_callable.calls).to be_empty
+      expect(handle_reference_count).to eq(0)
+    end
+
+    it 'preserves known executing-lane revision evidence without inventing an unknown revision' do
+      response = Legion::Extensions::Llm::Canonical::Response.build(text: 'ok', routing: { existing: true })
+      allow(recording_callable).to receive(:chat).and_return(response)
+      ordinary = worker.call(envelope: exact_envelope, registry: inventory::Registry)
+      expect(ordinary.routing).not_to have_key(:model_revision)
+
+      revised = recording_callable.class.new
+      allow(revised).to receive(:chat).and_return(response)
+      revision_key = instance_key(family: 'vllm', instance: 'revision')
+      evidence = Legion::Extensions::Llm::Inventory::ValueEvidence.new(status: :known, source: :provider_catalog, value: 'revision-1')
+      claim_and_activate(key: revision_key, callable: revised, coordinator: probe_coordinator(revision_key),
+                         model_revision_evidence: evidence)
+      lane = inventory::Registry.snapshot.lanes_for(instance_key: revision_key).first
+      result = worker.call(envelope: exact_envelope(provider_instance: 'revision', offering_id: lane.lane_id), registry: inventory::Registry)
+      expect(result.routing).to include(existing: true, model_revision: 'revision-1')
+    end
+
     it 'requires the registry — the provider-object topology is deleted (W1)' do
       expect { worker.call(envelope: exact_envelope, registry: nil) }
         .to raise_error(worker::PolicyError, /requires registry/)

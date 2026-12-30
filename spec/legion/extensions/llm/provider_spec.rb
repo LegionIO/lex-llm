@@ -133,7 +133,7 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       expect(provider.chat([], model: 'test-model')).to eq('ok')
       expect(provider).to have_received(:complete).with(
         [], tools: [], model: 'test-model', params: nil, headers: {},
-            schema: nil, thinking: nil, tool_prefs: nil, submit_once: false
+            schema: nil, thinking: nil, tool_prefs: nil
       )
     end
 
@@ -144,6 +144,28 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       provider.stream_chat([], model: 'test-model') { |chunk| seen << chunk }
 
       expect(seen).to eq(['chunk'])
+    end
+
+    it 'keeps strict legacy complete overrides usable for sync and streaming calls' do
+      legacy_class = Class.new(provider_class) do
+        attr_reader :legacy_arguments
+
+        # rubocop:disable-next Metrics/ParameterLists -- preserve the supported legacy signature without **
+        def complete(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil, tool_prefs: nil, &)
+          @legacy_arguments = { messages: messages, model: model, tools: tools, params: params, headers: headers,
+                                schema: schema, thinking: thinking, tool_prefs: tool_prefs }
+          return yield('legacy-chunk') if block_given?
+
+          'legacy-response'
+        end
+      end
+      legacy = legacy_class.new(Legion::Extensions::Llm.config)
+      expect(legacy.chat([], model: 'test-model')).to eq('legacy-response')
+      chunks = []
+      legacy.stream_chat([], model: 'test-model') { |chunk| chunks << chunk }
+      expect(chunks).to eq(['legacy-chunk'])
+      expect(legacy.legacy_arguments).to include(messages: [], model: 'test-model')
+      expect { legacy.chat([], model: 'test-model', submit_once: true) }.to raise_error(ArgumentError, /unknown keyword/)
     end
 
     # 0.8.0 (07 C5): the legacy ModelOffering production path is deleted — the

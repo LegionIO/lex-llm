@@ -12,8 +12,9 @@ module Legion
           RESPONSE_TYPE = 'llm.fleet.response'
           ERROR_TYPE = 'llm.fleet.error'
 
-          # P4: v1 legacy options rejected at both edges (one list).
-          LEGACY_FIELDS = %i[schema_version request_type fleet_correlation_id].freeze
+          # P4: unsupported options rejected at both edges (one list),
+          # including the withdrawn, never-released submit_once draft.
+          LEGACY_FIELDS = %i[schema_version request_type fleet_correlation_id submit_once].freeze
 
           # Every request is exact-execution (06 P2): the marker is REQUIRED and
           # must equal this value (it names the contract semantics, not the

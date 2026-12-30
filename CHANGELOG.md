@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.18 - 2026-12-30
+
+- Restore the supported Provider chat, streaming and completion signatures by withdrawing the unshipped `submit_once` API, exact-handle declarations and signed retry-policy extension from the draft 0.8.15/0.8.16 work. The obsolete fleet field now refuses before publication or execution instead of silently losing its requested constraint.
+- Keep native configured `max_retries`, including zero, for synchronous and streaming HTTP. No per-call retry keyword or single-submission fleet guarantee is introduced.
+- Resolve request, connection and streaming idle timeout defaults from the existing extension settings owner, preserving explicit Configuration overrides.
+- Move the request-owned streaming deadline to its own file and use the runtime monotonic clock directly; preserve fresh native retry windows and independent request state.
+
 ## 0.8.17 - 2026-12-30
 
 - Refresh the streaming idle window and byte counter for each native Typhoeus retry, so an expired transfer does not immediately abort a healthy retry.
@@ -32,7 +39,7 @@
 - Separate connection establishment from request duration with a five-second `open_timeout`.
 - Bound streamed responses by `stream_idle_timeout` rather than total transfer duration, preserving progressing streams in Net::HTTP and Typhoeus.
 - Use libcurl's five-argument transfer callback contract and independent request-local deadline state, including shared or frozen caller contexts.
-- Bound generation retries per request with `submit_once: true`; ordinary calls retain configured retries.
+- Preserve native configured retries, including `max_retries: 0`, without adding provider call parameters.
 
 ### Dependencies
 - Require Faraday's Typhoeus adapter 2.0 and Typhoeus 1.8 for the native request extension point and corrected Ethon transfer callback ABI.

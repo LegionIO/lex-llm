@@ -161,6 +161,9 @@ module Legion
 
       def self.default_settings
         {
+          request_timeout: 300,
+          open_timeout: 5,
+          stream_idle_timeout: 300,
           ssl: {
             verify: false
           },

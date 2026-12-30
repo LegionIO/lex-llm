@@ -79,7 +79,7 @@ module Legion
 
           SCALAR_CLAIMS = %i[
             request_id correlation_id idempotency_key operation provider provider_instance
-            model reply_to timeout_seconds expires_at submit_once
+            model reply_to timeout_seconds expires_at
           ].freeze
           HASHABLE_CLAIMS = %i[message_context params caller trace_context].freeze
 

@@ -53,15 +53,10 @@ module Legion
 
             @handle_id = handle_id.dup.freeze
             @callable = callable
-            @transport_options = capture_transport_options(callable.class)
             @state = :active
             @reference_count = 0
             @disposed_with_error = false
             @mutex = Mutex.new
-          end
-
-          def supports_transport_option?(operation:, option:, **)
-            @transport_options.fetch(operation, []).include?(option)
           end
 
           def state
@@ -105,21 +100,6 @@ module Legion
           end
 
           private
-
-          def capture_transport_options(callable_class)
-            return {}.freeze unless callable_class.const_defined?(:TRANSPORT_OPTIONS, false)
-
-            declaration = callable_class.const_get(:TRANSPORT_OPTIONS, false)
-            raise Legion::Extensions::Llm::Inventory::Errors::ValidationError, 'TRANSPORT_OPTIONS must be a Hash' unless declaration.is_a?(::Hash)
-
-            declaration.each_with_object({}) do |(operation, options), captured|
-              unless %i[chat stream_chat].include?(operation) && options.is_a?(::Array) && options.all?(:submit_once)
-                raise Legion::Extensions::Llm::Inventory::Errors::ValidationError, 'invalid TRANSPORT_OPTIONS declaration'
-              end
-
-              captured[operation] = options.dup.freeze
-            end.freeze
-          end
 
           def release_lease(lease)
             @mutex.synchronize do

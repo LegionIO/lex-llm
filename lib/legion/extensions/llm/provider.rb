@@ -181,17 +181,17 @@ module Legion
         # delegates. Central enforcement — canonical input is checked HERE, once,
         # before any rendering; providers never re-implement the check (08 F2).
         # temperature lives only in Canonical::Params (05 O4).
-        def chat(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil, tool_prefs: nil, submit_once: false)
-          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:, submit_once:)
+        def chat(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil, tool_prefs: nil)
+          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:)
         end
 
         def stream_chat(messages, model:, tools: [], params: nil, headers: {}, schema: nil,
-                        thinking: nil, tool_prefs: nil, submit_once: false, &)
-          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:, submit_once:, &)
+                        thinking: nil, tool_prefs: nil, &)
+          complete(messages, tools:, model:, params:, headers:, schema:, thinking:, tool_prefs:, &)
         end
 
         def complete(messages, model:, tools: [], params: nil, headers: {}, schema: nil, thinking: nil,
-                     tool_prefs: nil, submit_once: false, &)
+                     tool_prefs: nil, &)
           enforce_model_allowed!(model)
           enforce_canonical_messages!(messages)
           enforce_canonical_tools!(tools)
@@ -218,11 +218,10 @@ module Legion
             params: params
           )
 
-          transport_options = submit_once == true ? { submit_once: true } : {}
           if block_given?
-            stream_response @connection, payload, headers, model: model, **transport_options, &
+            stream_response @connection, payload, headers, model: model, &
           else
-            sync_response @connection, payload, headers, **transport_options
+            sync_response @connection, payload, headers
           end
         end
         # rubocop:enable Metrics/ParameterLists
@@ -966,9 +965,8 @@ module Legion
           }
         end
 
-        def sync_response(connection, payload, additional_headers = {}, submit_once: false)
-          transport_options = submit_once == true ? { submit_once: true } : {}
-          response = connection.post completion_url, payload, **transport_options do |req|
+        def sync_response(connection, payload, additional_headers = {})
+          response = connection.post completion_url, payload do |req|
             req.headers = additional_headers.merge(req.headers) unless additional_headers.empty?
           end
           parse_completion_response response

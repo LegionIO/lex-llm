@@ -551,20 +551,17 @@ while Net::HTTP reports `Faraday::TimeoutError`. Request-local deadline state
 does not mutate a caller's shared or frozen context. Each native Typhoeus retry
 starts a fresh idle window and byte counter.
 
-Automatic connection retries retain the configured behavior for ordinary calls.
-Pass `submit_once: true` through `chat`, `stream_chat`, or `Connection#post` to
-prevent a lost reply from triggering another submission. Omitted or false keeps
-normal retries. This transport option never enters Canonical parameters or the
-provider JSON payload.
+Timeout defaults are owned by `Legion::Extensions::Llm.default_settings` and
+read from the shared `extensions.llm` settings through Configuration. Explicit
+Configuration assignments remain supported. The deadline clock is the runtime
+monotonic clock, rather than a deployment setting.
 
-Fleet workers require the selected callable class's own `TRANSPORT_OPTIONS`
-declaration, such as `{ chat: [:submit_once], stream_chat: [:submit_once] }`,
-before executing an envelope with true. Each handle captures an immutable copy
-at claim time. Declare support only after verifying every actual sync/stream
-override through Connection; accepting the keyword alone is insufficient.
-Undeclared adapters remain available for ordinary requests, and unsupported
-single-submission operations fail before provider execution.
-
+Automatic connection retries retain the configured `max_retries` policy. Set it
+to `0` before constructing a provider or Connection to disable HTTP retries for
+both synchronous and streaming calls. The existing `chat`, `stream_chat` and
+`complete` signatures remain unchanged; retry options do not enter Canonical
+parameters or provider JSON. A configured HTTP retry count does not change
+fleet broker delivery policy or establish a single-submission fleet guarantee.
 
 ### TLS verification and custom certificate authorities
 

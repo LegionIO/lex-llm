@@ -37,45 +37,6 @@ RSpec.describe Legion::Extensions::Llm::Inventory::CallableHandle do
     end
   end
 
-  describe 'captured transport support' do
-    it 'requires a declaration on the callable class itself' do
-      expect(handle.supports_transport_option?(operation: :chat, option: :submit_once)).to be(false)
-      callable_class.const_set(:TRANSPORT_OPTIONS, { chat: [:submit_once] })
-      child = described_class.new(handle_id: 'child', callable: Class.new(callable_class).new)
-      expect(child.supports_transport_option?(operation: :chat, option: :submit_once)).to be(false)
-    end
-
-    it 'copies and freezes per-operation facts across new claims and retirement' do
-      declaration = { chat: [:submit_once] }
-      callable_class.const_set(:TRANSPORT_OPTIONS, declaration)
-      lease = handle.acquire
-      declaration[:chat].clear
-      declaration[:stream_chat] = [:submit_once]
-      replacement = described_class.new(handle_id: 'replacement', callable: callable_class.new)
-      handle.retire
-
-      expect(handle.supports_transport_option?(operation: :chat, option: :submit_once)).to be(true)
-      expect(handle.supports_transport_option?(operation: :stream_chat, option: :submit_once)).to be(false)
-      expect(handle.supports_transport_option?(operation: :embed, option: :submit_once)).to be(false)
-      expect(replacement.supports_transport_option?(operation: :stream_chat, option: :submit_once)).to be(true)
-      captured = handle.instance_variable_get(:@transport_options)
-      expect(captured).to be_frozen
-      expect(captured[:chat]).to be_frozen
-      expect(lease.callable).to equal(callable)
-      lease.release
-      expect(handle.supports_transport_option?(operation: :chat, option: :submit_once)).to be(true)
-      expect(declaration).not_to be_frozen
-    end
-
-    [nil, [], { 'chat' => [:submit_once] }, { chat: :submit_once },
-     { embed: [:submit_once] }, { chat: ['submit_once'] }, { chat: [:retry] }].each do |declaration|
-      it "rejects malformed declaration #{declaration.inspect}" do
-        callable_class.const_set(:TRANSPORT_OPTIONS, declaration)
-        expect { handle }.to raise_error(errors::ValidationError)
-      end
-    end
-  end
-
   describe '#acquire' do
     it 'increments the reference count and returns a lease exposing the exact callable' do
       lease = handle.acquire

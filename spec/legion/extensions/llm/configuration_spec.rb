@@ -40,6 +40,26 @@ RSpec.describe Legion::Extensions::Llm::Configuration do
     end
   end
 
+  describe 'timeout settings' do
+    around do |example|
+      original = Legion::Settings.loader.settings[:extensions]
+      example.run
+    ensure
+      Legion::Settings.loader.settings[:extensions] = original
+    end
+
+    it 'uses extension-owned defaults and preserves configured timeout values' do
+      Legion::Settings.loader.settings[:extensions] = { llm: { open_timeout: 7, stream_idle_timeout: 45, log_level: :debug } }
+      configured = described_class.new
+      expect(configured.request_timeout).to eq(Legion::Extensions::Llm.default_settings[:request_timeout])
+      expect(configured.open_timeout).to eq(7)
+      expect(configured.stream_idle_timeout).to eq(45)
+      expect(configured.log_level).to eq(Logger::DEBUG)
+      configured.open_timeout = 9
+      expect(configured.open_timeout).to eq(9)
+    end
+  end
+
   describe 'L5 — log defaults come from the settings system (no ENV reads)' do
     around do |example|
       original_extensions = Legion::Settings.loader.settings[:extensions]

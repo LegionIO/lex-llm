@@ -5,33 +5,11 @@ module Legion
     module Llm
       # Connection class for managing API connections to various providers.
       class Connection
+        require 'legion/extensions/llm/connection/stream_idle_deadline'
+
         include Legion::Logging::Helper
 
         attr_reader :provider, :connection, :config
-
-        # One request owns its deadline state; adapter callbacks never share it.
-        class StreamIdleDeadline
-          def initialize(timeout:, clock:)
-            @timeout = timeout
-            @clock = clock
-            reset!
-          end
-
-          def reset!
-            @last_bytes = 0
-            @last_progress_at = @clock.call
-            self
-          end
-
-          def call(_user_data, _download_total, downloaded, _upload_total, _uploaded)
-            now = @clock.call
-            if downloaded > @last_bytes
-              @last_bytes = downloaded
-              @last_progress_at = now
-            end
-            (now - @last_progress_at) > @timeout ? 1 : 0
-          end
-        end
 
         class << self
           include Legion::Logging::Helper
@@ -73,11 +51,10 @@ module Legion
           end
         end
 
-        def post(url, payload, submit_once: false, &)
+        def post(url, payload, &)
           @connection.post url, payload do |req|
             req.headers.merge! @provider.headers if @provider.respond_to?(:headers)
             yield req if block_given?
-            req.options.context = (req.options.context || {}).merge(llm_submit_once: true) if submit_once == true
             setup_stream_timeout(req)
           end
         end
@@ -120,14 +97,10 @@ module Legion
           request.options.write_timeout ||= request.options.timeout
           request.options.timeout = nil
           request.options.read_timeout = idle_timeout
-          deadline = Legion::Extensions::Llm::Connection::StreamIdleDeadline.new(timeout: idle_timeout, clock: method(:monotonic_time))
+          deadline = Legion::Extensions::Llm::Connection::StreamIdleDeadline.new(timeout: idle_timeout)
           request.options.context = (request.options.context || {}).merge(
             llm_stream_idle_deadline: deadline, llm_stream_idle_callback: deadline.method(:call).to_proc
           )
-        end
-
-        def monotonic_time
-          ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
         end
 
         def setup_logging(faraday)
@@ -167,13 +140,7 @@ module Legion
             interval: @config.retry_interval,
             interval_randomness: @config.retry_interval_randomness,
             backoff_factor: @config.retry_backoff_factor,
-            # Faraday's method allowlist bypasses retry_if, so every retry must
-            # pass the request-local gate. Shared connections retain no policy.
-            methods: [],
-            retry_if: lambda { |env, _error|
-              env.request.context&.fetch(:llm_submit_once, false) != true &&
-                (env.method == :post || Faraday::Retry::Middleware::IDEMPOTENT_METHODS.include?(env.method))
-            },
+            methods: Faraday::Retry::Middleware::IDEMPOTENT_METHODS + [:post],
             exceptions: retry_exceptions
           }
         end

@@ -71,7 +71,7 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       client = described_class.new(provider, config)
       request = client.connection.build_request(:post)
       request.options.on_data = proc {}
-      allow(client).to receive(:monotonic_time).and_return(0, 0, 1, 301, 602)
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(0, 0, 1, 301, 602)
       client.send(:setup_stream_timeout, request)
 
       env = Faraday::Env.from(
@@ -95,7 +95,7 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       client = described_class.new(provider, config)
       request = client.connection.build_request(:post)
       request.options.on_data = proc {}
-      allow(client).to receive(:monotonic_time).and_return(0, 0, 301, 302, 303)
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(0, 0, 301, 302, 303)
       client.send(:setup_stream_timeout, request)
       env = Faraday::Env.from(method: :post, url: URI('http://127.0.0.1/stream'),
                               request: request.options, request_headers: {}, ssl: {})
@@ -113,7 +113,7 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       client.connection.options.context = shared_context
       first = client.connection.build_request(:post)
       second = client.connection.build_request(:post)
-      allow(client).to receive(:monotonic_time).and_return(0, 0, 299, 301)
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(0, 0, 299, 301)
       [first, second].each do |request|
         request.options.on_data = proc {}
         client.send(:setup_stream_timeout, request)
@@ -124,13 +124,12 @@ RSpec.describe Legion::Extensions::Llm::Connection do
       expect(shared_context).to eq(trace_id: 'stream-trace')
     end
 
-    it 'gates retries through the request-local transport policy' do
+    it 'retains the native retry method policy' do
       connection = described_class.new(provider, config).connection
       retry_handler = connection.builder.handlers.find { |handler| handler.klass == Faraday::Retry::Middleware }
       retry_options = retry_handler.instance_variable_get(:@args).first
 
-      expect(retry_options[:methods]).to eq([])
-      expect(retry_options[:retry_if]).to be_a(Proc)
+      expect(retry_options[:methods]).to include(:get, :post)
     end
   end
 
@@ -178,8 +177,9 @@ RSpec.describe Legion::Extensions::Llm::Connection do
           end
         end
 
-        it 'does not replay a single-submission generation POST' do
-          expect { client.post('/generation', payload, submit_once: true) }.to raise_error(error_class)
+        it 'honors configured zero retries for a generation POST' do
+          config.max_retries = 0
+          expect { client.post('/generation', payload) }.to raise_error(error_class)
 
           expect(attempts).to eq([{ method: :post, body: Legion::JSON.dump(payload) }])
         end
