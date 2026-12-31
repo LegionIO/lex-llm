@@ -1,0 +1,287 @@
+{
+  "canonical_simple_text_response": {
+    "wire": {
+      "model": "wire-model",
+      "choices": [
+        {
+          "message": {
+            "content": "I'm doing well, thank you for asking!"
+          },
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 12,
+        "completion_tokens": 10
+      }
+    },
+    "expected": {
+      "text": "I'm doing well, thank you for asking!",
+      "thinking": null,
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 12,
+        "output_tokens": 10
+      },
+      "stop_reason": "end_turn",
+      "model": "wire-model",
+      "routing": {},
+      "metadata": {}
+    }
+  },
+  "canonical_tool_use_response": {
+    "wire": {
+      "model": "wire-model",
+      "choices": [
+        {
+          "message": {
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_weather",
+                "function": {
+                  "name": "get_weather",
+                  "arguments": "{\"location\":\"San Francisco, CA\"}"
+                }
+              }
+            ]
+          },
+          "finish_reason": "tool_calls"
+        }
+      ]
+    },
+    "expected": {
+      "text": "",
+      "thinking": null,
+      "tool_calls": [
+        {
+          "id": "call_weather",
+          "name": "get_weather",
+          "arguments": {
+            "location": "San Francisco, CA"
+          },
+          "metadata": {}
+        }
+      ],
+      "usage": null,
+      "stop_reason": "tool_use",
+      "model": "wire-model",
+      "routing": {},
+      "metadata": {}
+    }
+  },
+  "canonical_thinking_response": {
+    "wire": {
+      "model": "wire-model",
+      "choices": [
+        {
+          "message": {
+            "content": "quantum answer",
+            "reasoning_content": "quantum explanation",
+            "reasoning_signature": "supported-signature"
+          },
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 15,
+        "completion_tokens": 45,
+        "completion_tokens_details": {
+          "reasoning_tokens": 120
+        }
+      }
+    },
+    "expected": {
+      "text": "quantum answer",
+      "thinking": {
+        "content": "quantum explanation",
+        "signature": "supported-signature",
+        "metadata": {}
+      },
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 15,
+        "output_tokens": 45,
+        "thinking_tokens": 120
+      },
+      "stop_reason": "end_turn",
+      "model": "wire-model",
+      "routing": {},
+      "metadata": {}
+    }
+  },
+  "canonical_error_response": {
+    "wire": {
+      "error": "native error"
+    },
+    "expected": {
+      "text": "",
+      "thinking": null,
+      "tool_calls": [],
+      "usage": null,
+      "stop_reason": "error",
+      "model": null,
+      "routing": {},
+      "metadata": {
+        "error": "native error"
+      }
+    }
+  },
+  "canonical_empty_response": {
+    "wire": {
+      "choices": []
+    },
+    "expected": {
+      "text": "",
+      "thinking": null,
+      "tool_calls": [],
+      "usage": null,
+      "stop_reason": null,
+      "model": null,
+      "routing": {},
+      "metadata": {}
+    }
+  },
+  "canonical_streaming_text_chunks": {
+    "wire": [
+      {
+        "choices": [
+          {
+            "delta": {
+              "content": "Hello, world! How can I help you today?"
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "chunks": [
+        {
+          "type": "text_delta",
+          "delta": "Hello, world! How can I help you today?",
+          "index": 0
+        },
+        {
+          "type": "done",
+          "stop_reason": "end_turn"
+        }
+      ]
+    }
+  },
+  "canonical_streaming_thinking_chunks": {
+    "wire": [
+      {
+        "choices": [
+          {
+            "delta": {
+              "reasoning_content": "quantum thought",
+              "reasoning_signature": "supported-signature",
+              "content": "quantum answer"
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "chunks": [
+        {
+          "type": "thinking_delta",
+          "delta": "quantum thought",
+          "signature": "supported-signature",
+          "index": 0
+        },
+        {
+          "type": "text_delta",
+          "delta": "quantum answer",
+          "index": 0
+        },
+        {
+          "type": "done",
+          "stop_reason": "end_turn"
+        }
+      ]
+    }
+  },
+  "canonical_streaming_tool_call_chunks": {
+    "wire": [
+      {
+        "choices": [
+          {
+            "delta": {
+              "tool_calls": [
+                {
+                  "id": "call_weather",
+                  "index": 0,
+                  "function": {
+                    "name": "get_weather",
+                    "arguments": "{\"location\":\"San Francisco, CA\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "tool_calls"
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "chunks": [
+        {
+          "type": "tool_call_delta",
+          "tool_call": {
+            "id": "call_weather",
+            "index": 0,
+            "name": "get_weather",
+            "arguments": "{\"location\":\"San Francisco, CA\"}"
+          },
+          "index": 0
+        },
+        {
+          "type": "done",
+          "stop_reason": "tool_use"
+        }
+      ]
+    }
+  },
+  "canonical_streaming_error_chunks": {
+    "wire": [
+      {
+        "error": "native error"
+      }
+    ],
+    "expected": {
+      "chunks": [
+        {
+          "type": "error",
+          "stop_reason": "error",
+          "metadata": {
+            "error": "native error"
+          }
+        }
+      ]
+    }
+  }
+}

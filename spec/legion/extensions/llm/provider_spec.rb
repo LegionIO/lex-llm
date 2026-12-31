@@ -923,6 +923,22 @@ RSpec.describe Legion::Extensions::Llm::Provider do
       expect(Legion::Extensions::Llm::ProviderContract::REQUIRED_SIGNATURES).not_to have_key(:normalize_dispatch_error)
     end
 
+    it 'preserves an authoritative normalized value through the public provider boundary' do
+      outcome = llm::Routing::ProviderOutcome.new(kind: :model_not_ready, reason: 'typed model state', metadata: { code: 'not_ready' })
+      expect(provider.normalize_dispatch_error(error: outcome)).to equal(outcome)
+    end
+
+    it 'propagates original programming and validation errors without changing their backtraces' do
+      [ArgumentError, NameError, TypeError, NotImplementedError, llm::Inventory::Errors::ValidationError].each do |error_class|
+        error = error_class.new('original defect')
+        error.set_backtrace(['provider_boundary.rb:12'])
+        expect { provider.normalize_dispatch_error(error: error) }.to raise_error do |raised|
+          expect(raised).to equal(error)
+          expect(raised.backtrace).to eq(['provider_boundary.rb:12'])
+        end
+      end
+    end
+
     it 'maps the conservative typed error table' do
       {
         llm::OverloadedError.new('overloaded') => :overloaded,

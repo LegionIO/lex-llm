@@ -48,10 +48,21 @@ module Legion
                   'retry_after must be nil or a finite nonnegative Numeric'
           end
 
-          # The ONE error→kind base table (05 O6 / 08 E1). Providers override
-          # #normalize_dispatch_error only when their wire semantics supply
-          # stronger evidence; the table itself is frozen here and is also the
-          # source of fleet retryability (06 F6).
+          # Preserve facts already classified by an authoritative boundary.
+          # Untyped payloads are never treated as outcomes by shape or keys.
+          # Provider remains the primary adapter entry point; the common owner
+          # also serves the conformance harness without a second error table.
+          def self.normalize(error:, **)
+            return error if error.is_a?(self)
+            raise error if error.is_a?(ArgumentError) || error.is_a?(NameError) || error.is_a?(TypeError) || error.is_a?(NotImplementedError)
+
+            reason = error.class.name
+            reason = 'UnknownError' if reason.nil? || reason.empty?
+            new(kind: kind_for(error), reason: reason)
+          end
+
+          # The ONE error-to-kind base table (05 O6 / 08 E1), also consumed by
+          # fleet retryability. Providers refine only stronger wire evidence.
           def self.kind_for(error)
             case error
             when OverloadedError then :overloaded

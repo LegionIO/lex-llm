@@ -86,6 +86,7 @@ module Legion
               {
                 role: message.role.to_s,
                 content: openai_content(message.content),
+                name: message.role == :tool ? nil : message.name,
                 tool_call_id: message.tool_call_id,
                 tool_calls: format_openai_tool_calls(message.tool_calls)
               }.compact

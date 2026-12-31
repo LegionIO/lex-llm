@@ -17,18 +17,21 @@ module Legion
 
         def stream_response(connection, payload, additional_headers = {}, model: nil, &block)
           accumulator = StreamAccumulator.new
+          callback = nil
 
           begin
             connection.post stream_url, payload do |req|
               req.headers = additional_headers.merge(req.headers) unless additional_headers.empty?
               on_chunk = build_stream_callback(accumulator, block)
+              callback = handle_stream(&on_chunk)
               log.debug { "Stream callback prepared: #{on_chunk.inspect}" } if Legion::Extensions::Llm.config.log_stream_debug
               if faraday_1?
-                req.options[:on_data] = handle_stream(&on_chunk)
+                req.options[:on_data] = callback
               else
-                req.options.on_data = handle_stream(&on_chunk)
+                req.options.on_data = callback
               end
             end
+            finish_stream(callback: callback)
           rescue StandardError => e
             block&.call(Canonical::Chunk.error_chunk(error: e, request_id: nil))
             raise
@@ -43,6 +46,15 @@ module Legion
           block&.call(Canonical::Chunk.done(request_id: nil, usage: message.usage, stop_reason: message.stop_reason))
           message
         end
+
+        # Public protocol-framing hook. The callback belongs to this request and
+        # is the exact object installed as on_data. SSE has no pending EOF work;
+        # other framing protocols may finalize their callback here, before the
+        # canonical accumulator flushes and within the stream error boundary.
+        def finish_stream(callback:, **)
+          callback
+        end
+        public :finish_stream
 
         def build_stream_callback(accumulator, block)
           proc do |chunk|

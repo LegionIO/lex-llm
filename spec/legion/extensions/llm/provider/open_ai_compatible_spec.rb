@@ -27,6 +27,32 @@ RSpec.describe Legion::Extensions::Llm::Provider::OpenAICompatible do
     expect(provider.images_url(mask: 'mask.png')).to eq('/v1/images/edits')
   end
 
+  it 'preserves supported names and exact history through serialized callable HTTP execution' do
+    tool = canonical::ToolCall.build(id: 'call_lookup', name: 'lookup', arguments: { query: 'status' })
+    messages = [
+      canonical::Message.build(role: :system, name: 'policy', content: "  preserve policy  \n"),
+      canonical::Message.build(role: :user, name: 'caller', content: 'question'),
+      canonical::Message.build(role: :user, content: 'unnamed'),
+      canonical::Message.build(role: :assistant, name: 'agent', content: 'checking', tool_calls: [tool]),
+      canonical::Message.build(role: :tool, name: 'unsupported-on-tool', content: 'ready', tool_call_id: tool.id)
+    ]
+    stubs = Faraday::Adapter::Test::Stubs.new do |stub|
+      stub.post('/v1/chat/completions') do |env|
+        wire = Legion::JSON.load(env.body).fetch(:messages)
+        expect(wire[0]).to eq(role: 'system', name: 'policy', content: "  preserve policy  \n")
+        expect(wire[1]).to eq(role: 'user', name: 'caller', content: 'question')
+        expect(wire[2]).to eq(role: 'user', content: 'unnamed')
+        expect(wire[3]).to include(role: 'assistant', name: 'agent', tool_calls: [{ id: 'call_lookup', type: 'function',
+                                                                                    function: { name: 'lookup', arguments: Legion::JSON.dump({ query: 'status' }) } }])
+        expect(wire[4]).to eq(role: 'tool', content: 'ready', tool_call_id: 'call_lookup')
+        [200, { 'content-type' => 'application/json' }, Legion::JSON.dump(completion_body)]
+      end
+    end
+    provider.connection.connection.builder.adapter :test, stubs
+    provider.chat(messages, model: model_id)
+    stubs.verify_stubbed_calls
+  end
+
   it 'renders chat payloads for OpenAI-compatible servers (canonical in, O4 temperature from Params)' do
     payload = chat_payload
 

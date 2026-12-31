@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.21 - 2026-12-31
+
+- Let provider translator conformance consume genuine wire fixtures with independent Canonical expectations. Keep echo defaults, reject incomplete fixture maps, and verify unsupported unknowns without requiring invented signatures or token counts.
+- Preserve already-normalized typed ProviderOutcome values by identity through the native provider contract. Share conservative normalization and programming-error propagation with the conformance harness; untyped status or kind claims remain provider errors.
+- Add a public, request-owned streaming framing finalizer before Canonical accumulation completes. Preserve native SSE behavior and route malformed or truncated framing tails through the existing error chunk and exception boundary.
+- Preserve existing Canonical message names in supported OpenAI-compatible system, user and assistant roles, omitting absent names and tool-message names.
+
 ## 0.8.20 - 2026-12-30
 
 - Register extension defaults once through the native Settings load boundary and read configured timeout values directly, removing Configuration's constructor-time fallback merge. Preserve standalone/Hash callers and explicit overrides.

@@ -146,10 +146,33 @@ RSpec.shared_examples 'an SSOT v3 provider adapter' do
     expect(registry.snapshot.instance(instance_key: b[:key]).availability.state).to eq(:available)
   end
 
-  it 'keeps overload and model-not-ready request-local regardless of 503/529 transport status' do
+  it 'preserves authoritative overload and model-not-ready signals as request-local outcomes' do
     expect(ssot_harness.normalize_dispatch_error(error: ssot_harness.overloaded_error).kind).to eq(:overloaded)
     expect(ssot_harness.normalize_dispatch_error(error: ssot_harness.model_not_ready_error).kind).to eq(:model_not_ready)
     expect(ssot_harness.normalize_dispatch_error(error: ssot_harness.overloaded_error).kind).not_to eq(:instance_unavailable)
+  end
+
+  it 'preserves typed normalized outcomes without trusting untyped transport claims' do
+    callable = ssot_harness.build_callable(instance_config: configs[0])
+    %i[instance_unavailable overloaded model_not_ready].each do |kind|
+      outcome = Legion::Extensions::Llm::Routing::ProviderOutcome.new(kind: kind, reason: 'authoritative typed signal')
+      expect(callable.normalize_dispatch_error(error: outcome)).to equal(outcome)
+    end
+    [{ kind: :instance_unavailable, http_status: 503 }, { kind: :model_not_ready, http_status: 529 }].each do |payload|
+      expect(callable.normalize_dispatch_error(error: payload).kind).to eq(:provider_error)
+    end
+  end
+
+  it 'propagates original programming errors through the captured callable' do
+    callable = ssot_harness.build_callable(instance_config: configs[0])
+    [ArgumentError, NameError, TypeError, NotImplementedError].each do |error_class|
+      error = error_class.new('programming defect')
+      error.set_backtrace(['provider_boundary.rb:12'])
+      expect { callable.normalize_dispatch_error(error: error) }.to raise_error do |raised|
+        expect(raised).to equal(error)
+        expect(raised.backtrace).to eq(['provider_boundary.rb:12'])
+      end
+    end
   end
 
   it 'executes an exact fleet request against only the captured callable' do

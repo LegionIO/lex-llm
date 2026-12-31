@@ -387,11 +387,7 @@ module Legion
         # a response body, credential, endpoint, or exception object. It is a base
         # method, not a REQUIRED_SIGNATURES reflection entry.
         def normalize_dispatch_error(error:)
-          reason = error.class.name
-          reason = 'UnknownError' if reason.nil? || reason.empty?
-          Legion::Extensions::Llm::Routing::ProviderOutcome.new(
-            kind: Legion::Extensions::Llm::Routing::ProviderOutcome.kind_for(error), reason: reason
-          )
+          Legion::Extensions::Llm::Routing::ProviderOutcome.normalize(error: error)
         end
 
         def configured?
