@@ -48,6 +48,51 @@ For local development across LegionIO repos, prefer a local path override in the
 
 ## Canonical execution contracts
 
+Provider translators can run the shared conformance examples with actual wire
+fixtures instead of accepting Canonical-shaped test input in production:
+
+```ruby
+it_behaves_like 'a canonical provider translator', described_class,
+               wire_fixtures: provider_cases
+```
+
+`provider_cases` is a Hash with exactly these String keys:
+`canonical_simple_text_response`, `canonical_tool_use_response`,
+`canonical_thinking_response`, `canonical_error_response`,
+`canonical_empty_response`, `canonical_streaming_text_chunks`,
+`canonical_streaming_thinking_chunks`, `canonical_streaming_tool_call_chunks`,
+and `canonical_streaming_error_chunks`. Every entry contains exactly `:wire` and
+`:expected`. Response entries contain the raw provider Hash and an independent
+Canonical response Hash. Streaming entries contain an Array of actual wire frames
+and `{ chunks: [canonical_chunk_hash, ...] }`. A parser may return one chunk,
+multiple chunks, or nil per frame. Expectations are literal protocol oracles;
+they must not be computed by the translator being tested. Explicit nil signatures
+or token counts assert genuinely unavailable facts. Missing cases, unknown cases,
+unexpected values, and dropped supported fields fail conformance. Omitting
+`wire_fixtures:` retains the existing echo self-test fixtures.
+
+`Provider#normalize_dispatch_error(error:)` delegates to the single
+`Routing::ProviderOutcome.normalize(error:, **)` owner. An already-validated
+ProviderOutcome is preserved by object identity, including its reason, quota and
+metadata. Raw Hashes, strings, status codes and objects with similar methods do
+not become authoritative outcomes. The existing typed error table remains
+conservative; a raw 503 does not establish instance unavailability.
+Programming errors (`ArgumentError`, `NameError`, `TypeError` and
+`NotImplementedError`, including argument-validation subclasses) propagate as the
+original exception with their existing backtrace. Native typed API errors retain
+their established outcome kinds.
+
+`Streaming#finish_stream(callback:, **)` is a public framing hook for providers
+with pending work at EOF. Shared streaming calls it with the exact request-owned
+callback installed as `on_data`, after HTTP completes and before the Canonical
+accumulator flushes. The default SSE hook leaves its callback unchanged. A provider
+can override the hook to finish its protocol callback, flushing a complete final
+frame or raising on a malformed tail. Finalization runs inside the existing error
+boundary: an exception emits an error chunk and propagates, without a successful
+done. State belongs to the request callback; provider-wide buffers and alternate
+streaming orchestration are unnecessary. The final consumer done callback remains
+outside that error boundary.
+
 `Canonical::ContentBlock` owns media source normalization: supported image sources
 are `:base64` and `:url`. String enum values from JSON are normalized by the strict
 constructor, including `from_hash`; an image without an explicit source type is a

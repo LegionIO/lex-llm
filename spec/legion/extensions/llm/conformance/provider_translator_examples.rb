@@ -5,16 +5,81 @@
 # Every provider translator must implement:
 #   - render_request(canonical_request) => wire Hash
 #   - parse_response(wire_hash) => Canonical::Response
-#   - parse_chunk(raw_chunk) => Canonical::Chunk | nil
+#   - parse_chunk(raw_chunk) => Canonical::Chunk | Array<Canonical::Chunk> | nil
 #   - capabilities => Hash
 #
 # Usage:
 #   it_behaves_like 'a canonical provider translator', MyTranslatorClass
 
-RSpec.shared_examples 'a canonical provider translator' do |translator_class|
+RSpec.shared_examples 'a canonical provider translator' do |translator_class, options = {}|
   let(:translator) { translator_class.new }
+  define_method(:provider_fixture_options) { options }
   let(:canonical) { Legion::Extensions::Llm::Canonical }
   let(:conformance) { Canonical::Conformance }
+
+  def provider_wire_fixtures(**)
+    raise ArgumentError, 'unknown provider fixture option' unless (provider_fixture_options.keys - [:wire_fixtures]).empty?
+
+    supplied = provider_fixture_options[:wire_fixtures]
+    return nil if supplied.nil?
+
+    names = %w[
+      canonical_simple_text_response canonical_tool_use_response canonical_thinking_response
+      canonical_error_response canonical_empty_response canonical_streaming_text_chunks
+      canonical_streaming_thinking_chunks canonical_streaming_tool_call_chunks canonical_streaming_error_chunks
+    ]
+    raise ArgumentError, 'wire_fixtures must supply exactly the nine documented provider cases' unless supplied.is_a?(Hash) && supplied.keys.sort == names.sort
+
+    supplied.each_value do |entry|
+      raise ArgumentError, 'each provider fixture must contain exactly wire and expected' unless entry.is_a?(Hash) && entry.keys.sort == %i[expected wire]
+    end
+    supplied
+  end
+
+  # Only the echo self-test uses Canonical as its wire dialect. Provider cases
+  # supply literal wire and independent expected Canonical data together.
+  def provider_fixture(name:, **)
+    return provider_wire_fixtures.fetch(name) if provider_wire_fixtures
+
+    expected = conformance.fixture_symbolized(name)
+    wire = expected.key?(:chunks) ? conformance.fixture(name).fetch('chunks') : expected
+    { wire: wire, expected: expected }
+  end
+
+  def expected_provider_chunks(name:, **)
+    expected = provider_fixture(name: name).fetch(:expected)
+    raise ArgumentError, 'expected streaming fixture must contain exactly chunks' unless (expected.is_a?(Hash) && expected.keys == [:chunks]) || !provider_wire_fixtures
+
+    expected.fetch(:chunks).map do |chunk|
+      unless chunk.is_a?(Hash) && (chunk.keys.map(&:to_sym) - canonical::Chunk.members).empty? && (chunk.key?(:type) || chunk.key?('type'))
+        raise ArgumentError, 'expected chunks must contain a type and only Canonical members'
+      end
+
+      canonical::Chunk.from_hash(chunk)
+    end
+  end
+
+  def parsed_provider_chunks(name:, **)
+    wire = provider_fixture(name: name).fetch(:wire)
+    raise ArgumentError, 'streaming wire fixture must be an Array' unless wire.is_a?(Array)
+
+    parsed = wire.flat_map do |frame|
+      result = translator.parse_chunk(frame)
+      if result.nil?
+        []
+      else
+        (result.is_a?(Array) ? result : [result])
+      end
+    end
+    expected = expected_provider_chunks(name: name)
+    expect(parsed).to all(be_a(canonical::Chunk))
+    expect(parsed.length).to eq(expected.length)
+    parsed.zip(expected).each do |actual, oracle|
+      expect(Legion::JSON.load(Legion::JSON.dump(actual.to_h.except(:timestamp))))
+        .to eq(Legion::JSON.load(Legion::JSON.dump(oracle.to_h.except(:timestamp))))
+    end
+    parsed
+  end
 
   describe '#capabilities' do
     it 'returns a Hash' do
@@ -146,26 +211,43 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
   # For self-test (echo translator), wire == canonical-form (symbolized).
   # Real provider translators convert provider-specific wire format to canonical.
   describe '#parse_response' do
+    let(:wire_response) { provider_fixture(name: fixture_name).fetch(:wire) }
+
+    def expected_response(**)
+      expected = provider_fixture(name: fixture_name).fetch(:expected)
+      raise ArgumentError, 'expected response must contain only Canonical response members' unless expected.is_a?(Hash) && (expected.keys.map(&:to_sym) - canonical::Response.members).empty?
+
+      canonical::Response.from_hash(expected)
+    end
+
+    def parse_provider_response(wire:, **)
+      actual = translator.parse_response(wire)
+      expect(actual).to be_a(canonical::Response)
+      expect(Legion::JSON.load(Legion::JSON.dump(actual)))
+        .to eq(Legion::JSON.load(Legion::JSON.dump(expected_response)))
+      actual
+    end
+
     context 'with a simple text response' do
-      let(:wire_response) { conformance.fixture_symbolized('canonical_simple_text_response') }
+      let(:fixture_name) { 'canonical_simple_text_response' }
 
       it 'returns a Canonical::Response' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response).to be_a(canonical::Response)
       end
 
       it 'preserves text content' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response.text).to eq("I'm doing well, thank you for asking!")
       end
 
       it 'sets stop_reason' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response.stop_reason).to eq(:end_turn)
       end
 
       it 'includes usage data' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response.usage).to be_a(canonical::Usage)
         expect(response.usage.input_tokens).to eq(12)
         expect(response.usage.output_tokens).to eq(10)
@@ -173,10 +255,10 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
     end
 
     context 'with a tool use response' do
-      let(:wire_response) { conformance.fixture_symbolized('canonical_tool_use_response') }
+      let(:fixture_name) { 'canonical_tool_use_response' }
 
       it 'parses tool calls correctly' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response).to be_a(canonical::Response)
         expect(response.tool_call?).to be true
         expect(response.tool_calls).to be_an(Array)
@@ -185,56 +267,57 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
       end
 
       it 'preserves tool call arguments as a Hash' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         args = response.tool_calls.first.arguments
         expect(args).to be_a(Hash)
-        expect(args[:location]).to eq('San Francisco, CA')
+        expect(args.transform_keys(&:to_sym)[:location]).to eq('San Francisco, CA')
       end
 
       it 'has no text when response is tool-only' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response.text).to eq('')
       end
     end
 
     context 'with thinking response' do
-      let(:wire_response) { conformance.fixture_symbolized('canonical_thinking_response') }
+      let(:fixture_name) { 'canonical_thinking_response' }
 
       it 'parses thinking content and signature' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response.thinking).to be_a(canonical::Thinking)
         expect(response.thinking.content).to include('quantum')
-        expect(response.thinking.signature).to be_a(String)
+        expect(response.thinking.signature).to eq(expected_response.thinking.signature)
+        expect(response.thinking.signature).to be_a(String) unless expected_response.thinking.signature.nil?
       end
 
       it 'preserves thinking tokens in usage' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response.usage).to be_a(canonical::Usage)
-        expect(response.usage.thinking_tokens).to eq(120)
+        expect(response.usage.thinking_tokens).to eq(expected_response.usage.thinking_tokens)
       end
     end
 
     context 'with error response' do
-      let(:wire_response) { conformance.fixture_symbolized('canonical_error_response') }
+      let(:fixture_name) { 'canonical_error_response' }
 
       it 'parses error responses without crashing' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response).to be_a(canonical::Response)
         expect(response.error?).to be true
         expect(response.stop_reason).to eq(:error)
       end
 
       it 'preserves error metadata' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response.metadata).to have_key(:error)
       end
     end
 
     context 'with empty response' do
-      let(:wire_response) { conformance.fixture_symbolized('canonical_empty_response') }
+      let(:fixture_name) { 'canonical_empty_response' }
 
       it 'handles empty responses gracefully' do
-        response = translator.parse_response(wire_response)
+        response = parse_provider_response(wire: wire_response)
         expect(response).to be_a(canonical::Response)
         expect(response.text).to eq('')
         expect(response.tool_calls).to eq([])
@@ -243,21 +326,24 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
   end
 
   describe '#parse_chunk' do
+    let(:parsed_chunks) { parsed_provider_chunks(name: fixture_name) }
+
+    def expected_chunks(**)
+      expected_provider_chunks(name: fixture_name)
+    end
+
     context 'with text delta chunks' do
-      let(:stream_fixture) { conformance.fixture('canonical_streaming_text_chunks') }
-      let(:chunks) { stream_fixture['chunks'] }
+      let(:fixture_name) { 'canonical_streaming_text_chunks' }
 
       it 'parses text delta chunks' do
-        text_chunk = chunks.find { |c| c['type'] == 'text_delta' }
-        parsed = translator.parse_chunk(text_chunk)
+        parsed = parsed_chunks.find(&:text_delta?)
         expect(parsed).to be_a(canonical::Chunk)
         expect(parsed.type).to eq(:text_delta)
         expect(parsed.delta).to be_a(String)
       end
 
       it 'parses the done chunk' do
-        done_chunk = chunks.find { |c| c['type'] == 'done' }
-        parsed = translator.parse_chunk(done_chunk)
+        parsed = parsed_chunks.find(&:done?)
         expect(parsed).to be_a(canonical::Chunk)
         expect(parsed.type).to eq(:done)
         expect(parsed.stop_reason).to eq(:end_turn)
@@ -265,51 +351,43 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
     end
 
     context 'with thinking delta chunks' do
-      let(:stream_fixture) { conformance.fixture('canonical_streaming_thinking_chunks') }
-      let(:chunks) { stream_fixture['chunks'] }
+      let(:fixture_name) { 'canonical_streaming_thinking_chunks' }
 
       it 'parses thinking delta chunks' do
-        thinking_chunk = chunks.find { |c| c['type'] == 'thinking_delta' }
-        parsed = translator.parse_chunk(thinking_chunk)
+        parsed = parsed_chunks.find(&:thinking_delta?)
         expect(parsed).to be_a(canonical::Chunk)
         expect(parsed.type).to eq(:thinking_delta)
       end
 
       it 'preserves signature on thinking deltas' do
-        sig_chunk = chunks.find { |c| c['type'] == 'thinking_delta' && !c['signature'].nil? }
-        next if sig_chunk.nil?
-
-        parsed = translator.parse_chunk(sig_chunk)
-        expect(parsed.signature).to be_a(String)
+        expected = expected_chunks.select(&:thinking_delta?).map(&:signature)
+        actual = parsed_chunks.select(&:thinking_delta?).map(&:signature)
+        expect(actual).to eq(expected)
+        expect(actual.compact).to all(be_a(String))
       end
     end
 
     context 'with tool call delta chunks' do
-      let(:stream_fixture) { conformance.fixture('canonical_streaming_tool_call_chunks') }
-      let(:chunks) { stream_fixture['chunks'] }
+      let(:fixture_name) { 'canonical_streaming_tool_call_chunks' }
 
       it 'parses tool call delta chunks' do
-        tool_chunk = chunks.find { |c| c['type'] == 'tool_call_delta' }
-        parsed = translator.parse_chunk(tool_chunk)
+        parsed = parsed_chunks.find(&:tool_call_delta?)
         expect(parsed).to be_a(canonical::Chunk)
         expect(parsed.type).to eq(:tool_call_delta)
       end
 
       it 'preserves tool call identity across chunks' do
-        tool_chunks = chunks.select { |c| c['type'] == 'tool_call_delta' }
-        parsed_chunks = tool_chunks.map { |c| translator.parse_chunk(c) }
-        ids = parsed_chunks.map { |c| c.tool_call.is_a?(Hash) ? c.tool_call[:id] : c.tool_call&.id }
+        tool_chunks = parsed_chunks.select(&:tool_call_delta?)
+        ids = tool_chunks.map { |chunk| chunk.tool_call.is_a?(Hash) ? (chunk.tool_call[:id] || chunk.tool_call['id']) : chunk.tool_call&.id }
         expect(ids.uniq.length).to eq(1)
       end
     end
 
     context 'with error chunk' do
-      let(:stream_fixture) { conformance.fixture('canonical_streaming_error_chunks') }
-      let(:chunks) { stream_fixture['chunks'] }
+      let(:fixture_name) { 'canonical_streaming_error_chunks' }
 
       it 'parses error chunks' do
-        error_chunk = chunks.find { |c| c['type'] == 'error' }
-        parsed = translator.parse_chunk(error_chunk)
+        parsed = parsed_chunks.find(&:error?)
         expect(parsed).to be_a(canonical::Chunk)
         expect(parsed.type).to eq(:error)
         expect(parsed.error?).to be true
@@ -335,16 +413,12 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
 
   describe 'round-trip consistency' do
     it 'accumulated chunks equal non-streaming response for text' do
-      stream_fixture = conformance.fixture('canonical_streaming_text_chunks')
-      chunks = stream_fixture['chunks']
+      chunks = parsed_provider_chunks(name: 'canonical_streaming_text_chunks')
 
       accumulated_text = ''
       final_stop_reason = nil
 
-      chunks.each do |raw_chunk|
-        chunk = translator.parse_chunk(raw_chunk)
-        next unless chunk
-
+      chunks.each do |chunk|
         case chunk.type
         when :text_delta
           accumulated_text += chunk.delta
@@ -358,18 +432,14 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
     end
 
     it 'accumulated chunks equal non-streaming response for thinking + text' do
-      stream_fixture = conformance.fixture('canonical_streaming_thinking_chunks')
-      chunks = stream_fixture['chunks']
+      chunks = parsed_provider_chunks(name: 'canonical_streaming_thinking_chunks')
 
       accumulated_thinking = ''
       accumulated_text = ''
       final_stop_reason = nil
       final_signature = nil
 
-      chunks.each do |raw_chunk|
-        chunk = translator.parse_chunk(raw_chunk)
-        next unless chunk
-
+      chunks.each do |chunk|
         case chunk.type
         when :thinking_delta
           accumulated_thinking += chunk.delta
@@ -383,7 +453,9 @@ RSpec.shared_examples 'a canonical provider translator' do |translator_class|
 
       expect(accumulated_thinking).not_to be_empty
       expect(accumulated_text).not_to be_empty
-      expect(final_signature).to be_a(String)
+      expected_signature = expected_provider_chunks(name: 'canonical_streaming_thinking_chunks').filter_map(&:signature).last
+      expect(final_signature).to eq(expected_signature)
+      expect(final_signature).to be_a(String) unless expected_signature.nil?
       expect(final_stop_reason).to eq(:end_turn)
     end
   end

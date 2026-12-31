@@ -14,6 +14,29 @@ RSpec.describe Legion::Extensions::Llm::Routing::ProviderOutcome do
     expect(outcome.metadata).to be_frozen
   end
 
+  it 'preserves authoritative typed outcomes and their metadata by object identity' do
+    %i[instance_unavailable overloaded model_not_ready].each do |kind|
+      outcome = described_class.new(kind: kind, reason: 'typed signal', metadata: { code: 'explicit' })
+      expect(described_class.normalize(error: outcome)).to equal(outcome)
+    end
+  end
+
+  it 'does not trust untyped status, kind or outcome claims' do
+    [{ kind: :instance_unavailable, http_status: 503 }, { outcome: :model_not_ready, status: 529 }, 'instance_unavailable'].each do |raw|
+      outcome = described_class.normalize(error: raw)
+      expect(outcome.kind).to eq(:provider_error)
+      expect(outcome.reason).to eq(raw.class.name)
+      expect(outcome.metadata).to eq({})
+    end
+  end
+
+  it 'keeps raw service errors conservative while retaining typed overload' do
+    llm = Legion::Extensions::Llm
+    expect(described_class.normalize(error: llm::ServiceUnavailableError.new('503')).kind).to eq(:provider_error)
+    expect(described_class.normalize(error: llm::ServerError.new('529')).kind).to eq(:provider_error)
+    expect(described_class.normalize(error: llm::OverloadedError.new('529')).kind).to eq(:overloaded)
+  end
+
   it 'rejects a kind outside PROVIDER_OUTCOMES' do
     expect { described_class.new(kind: :made_up, reason: 'x') }.to raise_error(errors::ValidationError)
   end

@@ -44,18 +44,7 @@ module SpecSupport
     # :provider_error, never :instance_unavailable. The reason is the bounded
     # exception class name only.
     def normalize_dispatch_error(error:)
-      llm = Legion::Extensions::Llm
-      kind = case error
-             when llm::OverloadedError then :overloaded
-             when llm::RateLimitError then :rate_limited
-             when llm::UnauthorizedError then :authentication
-             when llm::ForbiddenError then :authorization
-             when llm::BadRequestError then :invalid_request
-             else :provider_error
-             end
-      reason = error.class.name
-      reason = 'UnknownError' if reason.nil? || reason.empty?
-      llm::Routing::ProviderOutcome.new(kind: kind, reason: reason)
+      Legion::Extensions::Llm::Routing::ProviderOutcome.normalize(error: error)
     end
   end
 
@@ -96,25 +85,19 @@ module SpecSupport
     end
 
     def normalize_dispatch_error(error:)
-      routing = Legion::Extensions::Llm::Routing
-      case error[:kind]
-      when :instance_unavailable then routing::ProviderOutcome.new(kind: :instance_unavailable, reason: 'explicit service unavailable')
-      when :overloaded then routing::ProviderOutcome.new(kind: :overloaded, reason: 'HTTP 503 overloaded')
-      when :model_not_ready then routing::ProviderOutcome.new(kind: :model_not_ready, reason: 'HTTP 503 model loading')
-      else routing::ProviderOutcome.new(kind: :provider_error, reason: 'unclassified provider error')
-      end
+      Legion::Extensions::Llm::Routing::ProviderOutcome.normalize(error: error)
     end
 
     def instance_unavailable_error
-      { kind: :instance_unavailable, http_status: 503 }
+      Legion::Extensions::Llm::Routing::ProviderOutcome.new(kind: :instance_unavailable, reason: 'explicit instance unavailable')
     end
 
     def overloaded_error
-      { kind: :overloaded, http_status: 503 }
+      Legion::Extensions::Llm::Routing::ProviderOutcome.new(kind: :overloaded, reason: 'explicit overload')
     end
 
     def model_not_ready_error
-      { kind: :model_not_ready, http_status: 503 }
+      Legion::Extensions::Llm::Routing::ProviderOutcome.new(kind: :model_not_ready, reason: 'explicit model not ready')
     end
 
     private
